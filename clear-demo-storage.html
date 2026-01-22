@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html>
+<head><title>Clear Demo Storage</title></head>
+<body>
+<h1>Clear Demo Storage</h1>
+<button onclick="clearStorage()">Clear All Demo Data</button>
+<pre id="output"></pre>
+<script>
+function clearStorage() {
+  const keys = ['demo_totalHours', 'demo_eventsAttended', 'demo_registeredEvents', 'demo_checkedIn', 'demo_userProfile'];
+  keys.forEach(key => {
+    localStorage.removeItem(key);
+    console.log('Removed:', key);
+  });
+  document.getElementById('output').textContent = 'Cleared all demo data!\nReload the page to see fresh data.';
+}
+// Show current values
+const output = document.getElementById('output');
+output.textContent = 'Current localStorage values:\n';
+output.textContent += 'demo_totalHours: ' + localStorage.getItem('demo_totalHours') + '\n';
+output.textContent += 'demo_eventsAttended: ' + localStorage.getItem('demo_eventsAttended') + '\n';
+output.textContent += 'demo_registeredEvents:<!DOCTYPE html>
+<html>
+<head><title>Clear Demo Storage</title></head>
+<body>
+<h1>Clear Demo Stora '<html>
+<head><e.<headem<body>
+<h1>Clear Demo Storage</h1>
+<button on</html>

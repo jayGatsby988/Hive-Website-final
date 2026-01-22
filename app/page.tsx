@@ -17,6 +17,7 @@ import {
   Star,
 } from 'lucide-react';
 import Link from 'next/link';
+import DemoModal from '@/components/DemoModal';
 
 function LoadingScreen({ onLoadingComplete }: { onLoadingComplete: () => void }) {
   useEffect(() => {
@@ -129,6 +130,7 @@ function LoadingScreen({ onLoadingComplete }: { onLoadingComplete: () => void })
 
 export default function Home() {
   const [isLoading, setIsLoading] = useState(true);
+  const [isDemoOpen, setIsDemoOpen] = useState(false);
   const { scrollY } = useScroll();
   const y1 = useTransform(scrollY, [0, 300], [0, -50]);
   const opacity = useTransform(scrollY, [0, 300], [1, 0]);
@@ -311,23 +313,22 @@ export default function Home() {
                 transition={{ duration: 1, delay: 0.8 }}
                 className="flex flex-col sm:flex-row gap-4 justify-center mb-16"
               >
+                <motion.button
+                  onClick={() => setIsDemoOpen(true)}
+                  className="group px-10 py-4 rounded-2xl bg-gradient-to-r from-yellow-400 via-amber-500 to-yellow-500 text-white font-bold text-lg shadow-2xl shadow-yellow-500/50 hover:shadow-yellow-500/70 transition-all flex items-center gap-2 justify-center"
+                  whileHover={{ scale: 1.05, y: -2 }}
+                  whileTap={{ scale: 0.95 }}
+                >
+                  Try Live Demo
+                  <ArrowRight className="w-5 h-5 group-hover:translate-x-1 transition-transform" />
+                </motion.button>
                 <Link href="/signup">
-                  <motion.button
-                    className="group px-10 py-4 rounded-2xl bg-gradient-to-r from-yellow-400 via-amber-500 to-yellow-500 text-white font-bold text-lg shadow-2xl shadow-yellow-500/50 hover:shadow-yellow-500/70 transition-all flex items-center gap-2"
-                    whileHover={{ scale: 1.05, y: -2 }}
-                    whileTap={{ scale: 0.95 }}
-                  >
-                    Start Free Today
-                    <ArrowRight className="w-5 h-5 group-hover:translate-x-1 transition-transform" />
-                  </motion.button>
-                </Link>
-                <Link href="/organizations">
                   <motion.button
                     className="px-10 py-4 rounded-2xl bg-white border-2 border-yellow-400 text-gray-900 font-bold text-lg hover:bg-yellow-50 transition-all shadow-lg"
                     whileHover={{ scale: 1.05, y: -2 }}
                     whileTap={{ scale: 0.95 }}
                   >
-                    Explore Organizations
+                    Sign Up Free
                   </motion.button>
                 </Link>
               </motion.div>
@@ -580,6 +581,8 @@ export default function Home() {
           </footer>
         </motion.div>
       )}
+
+      <DemoModal isOpen={isDemoOpen} onClose={() => setIsDemoOpen(false)} />
     </>
   );
 }
