@@ -5,6 +5,7 @@ import { useAuth } from '@/contexts/AuthContext'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { hasPermission, Permission } from '@/lib/permissions'
 import { motion } from 'framer-motion'
+import Link from 'next/link'
 
 interface ProtectedRouteProps {
   children: React.ReactNode
@@ -29,9 +30,9 @@ export function ProtectedRoute({
   // Avoid flicker/false negatives while auth/org is still loading
   if (authLoading || orgLoading) {
     return (
-      <motion.div className="min-h-[40vh] flex items-center justify-center">
-        <div className="w-10 h-10 border-4 border-gray-300 border-t-gray-900 rounded-full animate-spin" />
-      </motion.div>
+      <div className="min-h-[40vh] flex items-center justify-center gap-3 text-sm text-ink-mute">
+        <span className="spinner" /> Checking your access…
+      </div>
     )
   }
 
@@ -55,27 +56,32 @@ export function ProtectedRoute({
 
 function AccessDenied() {
   return (
-    <motion.div 
-      initial={{ opacity: 0, y: 20 }}
+    <motion.div
+      initial={{ opacity: 0, y: 12 }}
       animate={{ opacity: 1, y: 0 }}
-      className="min-h-screen flex items-center justify-center bg-gradient-to-br from-gray-50 to-gray-100"
+      transition={{ duration: 0.45, ease: [0.2, 0.7, 0.2, 1] }}
+      className="min-h-[50vh] flex items-center"
     >
-      <div className="text-center p-8 bg-white rounded-2xl shadow-xl border border-gray-200 max-w-md mx-4">
-        <div className="w-16 h-16 mx-auto mb-4 bg-red-100 rounded-full flex items-center justify-center">
-          <svg className="w-8 h-8 text-red-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4c-.77-.833-1.964-.833-2.732 0L3.732 16.5c-.77.833.192 2.5 1.732 2.5z" />
-          </svg>
-        </div>
-        <h2 className="text-2xl font-bold text-gray-900 mb-2">Access Denied</h2>
-        <p className="text-gray-600 mb-6">
-          You don&apos;t have permission to access this resource.
+      <div className="max-w-md">
+        <p className="label-mono">Not available</p>
+        <h2 className="display text-3xl sm:text-4xl mt-2">You do not have access to this page</h2>
+        <p className="mt-3 text-ink-soft">
+          It is limited to administrators of this organization. If you think that is a mistake, ask an organizer to update your role.
         </p>
-        <button 
-          onClick={() => window.history.back()}
-          className="px-6 py-3 bg-gray-900 text-white rounded-lg hover:bg-gray-800 transition-colors font-semibold"
-        >
-          Go Back
-        </button>
+        <div className="mt-6 flex flex-wrap gap-2">
+          <button
+            onClick={() => window.history.back()}
+            className="h-11 px-5 rounded-full bg-ink text-paper text-sm font-semibold hover:bg-ink-soft transition-colors"
+          >
+            Go back
+          </button>
+          <Link
+            href="/dashboard"
+            className="h-11 px-5 rounded-full border border-line-strong text-sm font-semibold inline-flex items-center hover:border-ink transition-colors"
+          >
+            Your dashboard
+          </Link>
+        </div>
       </div>
     </motion.div>
   )

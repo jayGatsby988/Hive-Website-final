@@ -1,585 +1,457 @@
 'use client';
 
-import { useState, useEffect } from 'react';
-import { motion, useScroll, useTransform, AnimatePresence } from 'framer-motion';
-import {
-  ArrowRight,
-  Users,
-  Calendar,
-  BarChart3,
-  Sparkles,
-  Heart,
-  Globe,
-  Zap,
-  Shield,
-  TrendingUp,
-  Check,
-  Star,
-} from 'lucide-react';
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
+import { motion, useReducedMotion, useScroll, useTransform } from 'framer-motion';
+import { ArrowRight, ArrowUpRight, Check, MapPin, Shield, Clock, Users, Calendar, FileText, KeyRound } from 'lucide-react';
+import Reveal from '@/components/marketing/Reveal';
+import ProductMock from '@/components/marketing/ProductMock';
+import { HiveMark } from '@/components/layout/Sidebar';
+import { useAuth } from '@/contexts/AuthContext';
 
-function LoadingScreen({ onLoadingComplete }: { onLoadingComplete: () => void }) {
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      onLoadingComplete();
-    }, 2500);
-    return () => clearTimeout(timer);
-  }, [onLoadingComplete]);
+const marquee = ['Events', 'GPS check-in', 'Verified hours', 'Organizations', 'Join codes', 'Roles', 'Audit log', 'Calendar'];
 
-  return (
-    <motion.div
-      className="fixed inset-0 z-[9999] flex items-center justify-center bg-gradient-to-br from-yellow-400 via-yellow-500 to-amber-600"
-      initial={{ opacity: 1 }}
-      exit={{ opacity: 0, scale: 1.1 }}
-      transition={{ duration: 0.6 }}
-    >
-      <div className="absolute inset-0 overflow-hidden">
-        {[...Array(30)].map((_, i) => (
-          <motion.div
-            key={i}
-            className="absolute w-3 h-3 bg-white/40 rounded-full"
-            style={{
-              left: `${Math.random() * 100}%`,
-              top: `${Math.random() * 100}%`,
-            }}
-            animate={{
-              scale: [0, 1.5, 0],
-              opacity: [0, 1, 0],
-            }}
-            transition={{
-              duration: 2 + Math.random() * 2,
-              repeat: Infinity,
-              delay: Math.random() * 2,
-            }}
-          />
+const steps = [
+  {
+    n: '01',
+    title: 'Create your organization',
+    body: 'A chapter, a club, a nonprofit. Set it up in a minute and get a join code to share.',
+  },
+  {
+    n: '02',
+    title: 'Volunteers join with the code',
+    body: 'No invitations to chase. Members enter the code, pick their roles and see every upcoming event.',
+  },
+  {
+    n: '03',
+    title: 'Hours log themselves',
+    body: 'Check in at the event, check out when it ends. Hours are recorded, verified and ready to export.',
+  },
+];
+
+const features = [
+  {
+    icon: MapPin,
+    title: 'Check-in that proves presence',
+    body: 'Volunteers check in from the event itself. GPS confirms they were there, admins can check anyone in or out, and every action is recorded.',
+    span: 'lg:col-span-2',
+    demo: 'checkin',
+  },
+  {
+    icon: Clock,
+    title: 'Hours you can stand behind',
+    body: 'Every hour ties back to a person, an event and a timestamp. Approve, adjust, export.',
+    demo: 'hours',
+  },
+  {
+    icon: KeyRound,
+    title: 'Join codes, not spreadsheets',
+    body: 'One short code brings a whole chapter in. Members land in the right organization with the right role.',
+    demo: 'code',
+  },
+  {
+    icon: Shield,
+    title: 'Roles that fit how clubs run',
+    body: 'Admins, moderators who can run events but not members, custom roles like Treasurer or Shift lead, and events restricted to the roles they are for.',
+    span: 'lg:col-span-2',
+    demo: 'roles',
+  },
+  {
+    icon: FileText,
+    title: 'An audit log for the adviser',
+    body: 'Who changed what, when. Searchable, filterable, exportable.',
+    demo: 'audit',
+  },
+  {
+    icon: Calendar,
+    title: 'One calendar across organizations',
+    body: 'Volunteer with three clubs and see one schedule. Register from the calendar.',
+    demo: 'calendar',
+  },
+];
+
+function Demo({ kind }: { kind: string }) {
+  if (kind === 'checkin')
+    return (
+      <div className="mt-6 flex flex-wrap items-center gap-2">
+        {['Maya C.', 'Jordan E.', 'Priya N.'].map((n) => (
+          <span key={n} className="inline-flex items-center gap-1.5 rounded-full bg-white border border-line px-3 py-1.5 text-xs font-medium">
+            <Check className="w-3 h-3 text-honey-ink" /> {n} · in
+          </span>
+        ))}
+        <span className="inline-flex items-center gap-1.5 rounded-full bg-ink text-paper px-3 py-1.5 text-xs font-medium">
+          <MapPin className="w-3 h-3 text-honey" /> within 120 m
+        </span>
+      </div>
+    );
+  if (kind === 'hours')
+    return (
+      <div className="mt-6 space-y-2">
+        {[
+          ['Food bank shift', '3.0h'],
+          ['Riverside clean-up', '4.0h'],
+          ['Tutoring', '1.5h'],
+        ].map(([a, b]) => (
+          <div key={a} className="flex items-center justify-between text-sm border-b border-line pb-2">
+            <span className="text-ink-soft">{a}</span>
+            <span className="display text-lg tnum">{b}</span>
+          </div>
         ))}
       </div>
-
-      <div className="relative text-center">
-        <motion.div
-          initial={{ scale: 0, rotate: -180 }}
-          animate={{ scale: 1, rotate: 0 }}
-          transition={{ duration: 1, ease: 'easeOut', type: 'spring' }}
-          className="mb-8"
-        >
-          <motion.div
-            animate={{
-              rotate: 360,
-              boxShadow: [
-                '0 0 60px rgba(255,255,255,0.3)',
-                '0 0 100px rgba(255,255,255,0.6)',
-                '0 0 60px rgba(255,255,255,0.3)',
-              ],
-            }}
-            transition={{
-              rotate: { duration: 3, repeat: Infinity, ease: 'linear' },
-              boxShadow: { duration: 2, repeat: Infinity }
-            }}
-            className="w-32 h-32 mx-auto bg-white"
-            style={{
-              clipPath: 'polygon(30% 0%, 70% 0%, 100% 50%, 70% 100%, 30% 100%, 0% 50%)'
-            }}
-          />
-        </motion.div>
-
-        <motion.h1
-          className="text-6xl font-bold text-white mb-4"
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.8, delay: 0.5 }}
-        >
-          HIVE
-        </motion.h1>
-
-        <motion.p
-          className="text-xl text-white/90 mb-8"
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          transition={{ duration: 0.8, delay: 0.8 }}
-        >
-          Empowering Communities
-        </motion.p>
-
-        <motion.div
-          className="flex justify-center gap-2"
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          transition={{ duration: 0.8, delay: 1 }}
-        >
-          {[...Array(3)].map((_, i) => (
-            <motion.div
-              key={i}
-              className="w-3 h-3 bg-white rounded-full"
-              animate={{
-                scale: [1, 1.5, 1],
-                opacity: [0.5, 1, 0.5],
-              }}
-              transition={{
-                duration: 1,
-                repeat: Infinity,
-                delay: i * 0.2,
-              }}
-            />
-          ))}
-        </motion.div>
+    );
+  if (kind === 'code')
+    return (
+      <div className="mt-6 inline-flex items-center gap-3 rounded-xl border border-line bg-white px-4 py-3">
+        <span className="label-mono">Join code</span>
+        <span className="font-mono text-xl tracking-[0.3em] text-ink">H7K2PQ</span>
       </div>
-    </motion.div>
+    );
+  if (kind === 'roles')
+    return (
+      <div className="mt-6 flex flex-wrap gap-2">
+        {['Admin', 'Moderator', 'Treasurer', 'Shift lead', 'Member'].map((r, i) => (
+          <span
+            key={r}
+            className={`rounded-full px-3 py-1.5 text-xs font-semibold ${i === 0 ? 'bg-ink text-paper' : i === 1 ? 'bg-honey text-ink' : 'bg-white border border-line text-ink-soft'}`}
+          >
+            {r}
+          </span>
+        ))}
+      </div>
+    );
+  if (kind === 'audit')
+    return (
+      <ul className="mt-6 space-y-1.5 font-mono text-2xs text-ink-mute">
+        <li>09:14 · event.started · Riverside clean-up</li>
+        <li>09:31 · checkin.admin · Sam O. by J. Alvarez</li>
+        <li>12:02 · hours.approved · 18 records</li>
+      </ul>
+    );
+  return (
+    <div className="mt-6 grid grid-cols-7 gap-1">
+      {Array.from({ length: 14 }).map((_, i) => (
+        <span key={i} className={`h-7 rounded-md text-2xs inline-flex items-center justify-center ${[3, 9, 12].includes(i) ? 'bg-honey text-ink font-semibold' : 'bg-white border border-line text-ink-mute'}`}>
+          {i + 1}
+        </span>
+      ))}
+    </div>
   );
 }
 
 export default function Home() {
-  const [isLoading, setIsLoading] = useState(true);
+  const { user } = useAuth();
+  const reduce = useReducedMotion();
+  const [scrolled, setScrolled] = useState(false);
   const { scrollY } = useScroll();
-  const y1 = useTransform(scrollY, [0, 300], [0, -50]);
-  const opacity = useTransform(scrollY, [0, 300], [1, 0]);
+  const heroY = useTransform(scrollY, [0, 600], [0, reduce ? 0 : -60]);
+  const mockY = useTransform(scrollY, [0, 600], [0, reduce ? 0 : 40]);
 
-  const features = [
-    {
-      icon: <Calendar className="w-10 h-10" />,
-      title: 'Smart Events',
-      description: 'Create, manage, and track volunteer events with intelligent scheduling and automated reminders.',
-    },
-    {
-      icon: <Users className="w-10 h-10" />,
-      title: 'Team Collaboration',
-      description: 'Connect volunteers seamlessly. Build communities that drive meaningful social impact.',
-    },
-    {
-      icon: <BarChart3 className="w-10 h-10" />,
-      title: 'Real-time Analytics',
-      description: 'Track hours, measure impact, and generate comprehensive reports with live insights.',
-    },
-    {
-      icon: <Heart className="w-10 h-10" />,
-      title: 'Impact Tracking',
-      description: 'Visualize the difference you make with detailed impact metrics and success stories.',
-    },
-    {
-      icon: <Globe className="w-10 h-10" />,
-      title: 'Global Reach',
-      description: 'Connect with organizations worldwide. Make a difference beyond borders.',
-    },
-    {
-      icon: <Shield className="w-10 h-10" />,
-      title: 'Secure & Reliable',
-      description: 'Enterprise-grade security ensuring your data is protected and always available.',
-    },
-  ];
+  useEffect(() => {
+    const onScroll = () => setScrolled(window.scrollY > 24);
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
 
-  const stats = [
-    { number: '400+', label: 'Active Users' },
-    { number: '200+', label: 'Hours Logged' },
-    { number: '95%', label: 'Satisfaction' },
-  ];
-
-  const benefits = [
-    'Track volunteer hours automatically',
-    'Manage multiple organizations',
-    'Generate impact reports',
-    'Real-time team collaboration',
-    'Mobile-friendly interface',
-    'Advanced analytics dashboard',
-  ];
+  const appHref = user ? '/dashboard' : '/signup';
 
   return (
-    <>
-      <AnimatePresence mode="wait">
-        {isLoading && <LoadingScreen onLoadingComplete={() => setIsLoading(false)} />}
-      </AnimatePresence>
-
-      {!isLoading && (
-        <motion.div
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          transition={{ duration: 0.5 }}
-          className="min-h-screen bg-white text-gray-900 overflow-hidden"
-        >
-          <div className="fixed inset-0 z-0">
-            <div className="absolute inset-0 bg-gradient-to-br from-yellow-50 via-white to-amber-50" />
-            <motion.div
-              className="absolute top-0 right-0 w-[800px] h-[800px] bg-gradient-to-br from-yellow-400/30 to-amber-500/30 rounded-full blur-3xl"
-              animate={{
-                scale: [1, 1.1, 1],
-                opacity: [0.3, 0.5, 0.3],
-              }}
-              transition={{ duration: 8, repeat: Infinity }}
-            />
-            <motion.div
-              className="absolute bottom-0 left-0 w-[600px] h-[600px] bg-gradient-to-tr from-yellow-300/30 to-amber-400/30 rounded-full blur-3xl"
-              animate={{
-                scale: [1.1, 1, 1.1],
-                opacity: [0.3, 0.5, 0.3],
-              }}
-              transition={{ duration: 8, repeat: Infinity, delay: 1 }}
-            />
-          </div>
-
-          <nav className="fixed top-0 left-0 right-0 z-50 bg-white/80 backdrop-blur-xl border-b border-yellow-200/50 shadow-sm">
-            <div className="max-w-7xl mx-auto px-6 py-4 flex items-center justify-between">
-              <motion.div
-                initial={{ opacity: 0, x: -20 }}
-                animate={{ opacity: 1, x: 0 }}
-                className="flex items-center gap-3"
-              >
-                <motion.div
-                  animate={{ rotate: 360 }}
-                  transition={{ duration: 8, repeat: Infinity, ease: 'linear' }}
-                  className="w-10 h-10 bg-gradient-to-br from-yellow-400 to-amber-500 shadow-lg shadow-yellow-500/30"
-                  style={{
-                    clipPath: 'polygon(25% 0%, 75% 0%, 100% 50%, 75% 100%, 25% 100%, 0% 50%)'
-                  }}
-                />
-                <span className="text-2xl font-bold text-gray-900">HIVE</span>
-              </motion.div>
-
-              <motion.div
-                initial={{ opacity: 0, x: 20 }}
-                animate={{ opacity: 1, x: 0 }}
-                className="flex items-center gap-4"
-              >
-                <Link href="/login">
-                  <motion.button
-                    className="px-6 py-2 rounded-xl text-gray-700 hover:text-gray-900 transition-colors font-medium"
-                    whileHover={{ scale: 1.05 }}
-                    whileTap={{ scale: 0.95 }}
-                  >
-                    Sign In
-                  </motion.button>
-                </Link>
-                <Link href="/signup">
-                  <motion.button
-                    className="px-6 py-2.5 rounded-xl bg-gradient-to-r from-yellow-400 to-amber-500 text-white font-semibold shadow-lg shadow-yellow-500/40 hover:shadow-xl hover:shadow-yellow-500/50 transition-all"
-                    whileHover={{ scale: 1.05, y: -1 }}
-                    whileTap={{ scale: 0.95 }}
-                  >
-                    Get Started
-                  </motion.button>
-                </Link>
-              </motion.div>
-            </div>
+    <div className="min-h-screen bg-paper text-ink">
+      {/* Nav */}
+      <header
+        className={`fixed top-0 inset-x-0 z-50 transition-[background-color,border-color,backdrop-filter] duration-300 border-b ${
+          scrolled ? 'bg-paper/85 backdrop-blur-md border-line' : 'bg-transparent border-transparent'
+        }`}
+      >
+        <div className="max-w-[1400px] mx-auto px-5 sm:px-8 h-16 sm:h-[72px] flex items-center justify-between gap-6">
+          <Link href="/" className="flex items-center gap-2.5" aria-label="HIVE home">
+            <HiveMark className="w-6 h-6" />
+            <span className="display text-xl tracking-tight">HIVE</span>
+          </Link>
+          <nav className="hidden md:flex items-center gap-8 text-sm text-ink-soft">
+            <a href="#product" className="hover:text-ink transition-colors">Product</a>
+            <a href="#how" className="hover:text-ink transition-colors">How it works</a>
+            <a href="#organizations" className="hover:text-ink transition-colors">For organizations</a>
           </nav>
+          <div className="flex items-center gap-2">
+            {user ? (
+              <Link href="/dashboard" className="h-10 px-5 rounded-full bg-ink text-paper text-sm font-semibold inline-flex items-center gap-2 hover:bg-ink-soft transition-colors">
+                Open HIVE <ArrowRight className="w-4 h-4" />
+              </Link>
+            ) : (
+              <>
+                <Link href="/login" className="hidden sm:inline-flex h-10 px-4 rounded-full text-sm font-semibold text-ink hover:bg-paper-2 transition-colors items-center">
+                  Sign in
+                </Link>
+                <Link href="/signup" className="h-10 px-5 rounded-full bg-honey text-ink text-sm font-semibold inline-flex items-center gap-2 hover:bg-honey-deep transition-colors">
+                  Get started <ArrowRight className="w-4 h-4" />
+                </Link>
+              </>
+            )}
+          </div>
+        </div>
+      </header>
 
-          <section className="relative min-h-screen flex items-center justify-center pt-20 px-6 overflow-hidden">
-            <motion.div
-              style={{ y: y1, opacity }}
-              className="relative z-10 text-center max-w-6xl"
-            >
-              <motion.div
-                initial={{ opacity: 0, y: 30 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 1, delay: 0.2 }}
-                className="inline-block mb-6"
-              >
-                <div className="bg-gradient-to-r from-yellow-100 to-amber-100 border border-yellow-300 rounded-full px-6 py-3 shadow-lg">
-                  <div className="flex items-center gap-2 text-amber-700">
-                    <Zap className="w-5 h-5" />
-                    <span className="font-semibold">Trusted by 400+ users and partner of KeyClub</span>
-                  </div>
-                </div>
-              </motion.div>
-
-              <motion.h1
-                initial={{ opacity: 0, scale: 0.9 }}
-                animate={{ opacity: 1, scale: 1 }}
-                transition={{ duration: 1, delay: 0.4 }}
-                className="text-6xl sm:text-7xl lg:text-8xl font-bold mb-6 leading-tight"
-              >
-                Volunteer Management{' '}
-                <motion.span
-                  className="text-transparent bg-clip-text bg-gradient-to-r from-yellow-500 via-amber-500 to-yellow-600"
-                  animate={{
-                    backgroundPosition: ['0%', '100%', '0%'],
-                  }}
-                  transition={{ duration: 5, repeat: Infinity }}
-                >
-                  Reimagined
-                </motion.span>
-              </motion.h1>
-
+      <main>
+        {/* Hero */}
+        <section className="relative pt-32 sm:pt-40 lg:pt-44 pb-20 lg:pb-28 overflow-hidden">
+          <div className="max-w-[1400px] mx-auto px-5 sm:px-8 grid lg:grid-cols-12 gap-12 lg:gap-8 items-center">
+            <motion.div style={{ y: heroY }} className="lg:col-span-7 relative z-10">
               <motion.p
-                initial={{ opacity: 0, y: 20 }}
+                className="label-mono mb-6"
+                initial={reduce ? false : { opacity: 0, y: 10 }}
                 animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 1, delay: 0.6 }}
-                className="text-xl sm:text-2xl text-gray-600 mb-12 max-w-3xl mx-auto leading-relaxed"
+                transition={{ duration: 0.6 }}
               >
-                The modern platform connecting volunteers with meaningful opportunities. Track impact, build communities, and create lasting change.
+                Volunteer management &nbsp;·&nbsp; Partner of Key Club
               </motion.p>
-
-              <motion.div
-                initial={{ opacity: 0, y: 20 }}
+              <h1 className="display text-[2.9rem] leading-[0.95] sm:text-7xl lg:text-[6.2rem] xl:text-[7rem] text-balance">
+                <motion.span
+                  className="block"
+                  initial={reduce ? false : { opacity: 0, y: 24 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.8, ease: [0.2, 0.7, 0.2, 1], delay: 0.05 }}
+                >
+                  Every hour
+                </motion.span>
+                <motion.span
+                  className="block"
+                  initial={reduce ? false : { opacity: 0, y: 24 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.8, ease: [0.2, 0.7, 0.2, 1], delay: 0.15 }}
+                >
+                  of good,
+                </motion.span>
+                <motion.span
+                  className="block display-italic text-honey-ink"
+                  initial={reduce ? false : { opacity: 0, y: 24 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.8, ease: [0.2, 0.7, 0.2, 1], delay: 0.25 }}
+                >
+                  counted.
+                </motion.span>
+              </h1>
+              <motion.p
+                className="mt-8 max-w-xl text-lg sm:text-xl text-ink-soft leading-relaxed"
+                initial={reduce ? false : { opacity: 0, y: 16 }}
                 animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 1, delay: 0.8 }}
-                className="flex flex-col sm:flex-row gap-4 justify-center mb-16"
+                transition={{ duration: 0.7, delay: 0.4 }}
               >
-                <Link href="/signup">
-                  <motion.button
-                    className="group px-10 py-4 rounded-2xl bg-gradient-to-r from-yellow-400 via-amber-500 to-yellow-500 text-white font-bold text-lg shadow-2xl shadow-yellow-500/50 hover:shadow-yellow-500/70 transition-all flex items-center gap-2"
-                    whileHover={{ scale: 1.05, y: -2 }}
-                    whileTap={{ scale: 0.95 }}
-                  >
-                    Start Free Today
-                    <ArrowRight className="w-5 h-5 group-hover:translate-x-1 transition-transform" />
-                  </motion.button>
+                HIVE is where organizations run volunteering: events with GPS check-in, hours that verify themselves, roles that match how clubs actually work, and an audit log your adviser will love.
+              </motion.p>
+              <motion.div
+                className="mt-10 flex flex-col sm:flex-row gap-3"
+                initial={reduce ? false : { opacity: 0, y: 16 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.7, delay: 0.5 }}
+              >
+                <Link href={appHref} className="h-13 px-7 rounded-full bg-ink text-paper text-base font-semibold inline-flex items-center justify-center gap-2 hover:bg-ink-soft transition-colors">
+                  {user ? 'Open your dashboard' : 'Start for free'} <ArrowRight className="w-4 h-4" />
                 </Link>
-                <Link href="/organizations">
-                  <motion.button
-                    className="px-10 py-4 rounded-2xl bg-white border-2 border-yellow-400 text-gray-900 font-bold text-lg hover:bg-yellow-50 transition-all shadow-lg"
-                    whileHover={{ scale: 1.05, y: -2 }}
-                    whileTap={{ scale: 0.95 }}
-                  >
-                    Explore Organizations
-                  </motion.button>
-                </Link>
+                <a href="#product" className="h-13 px-7 rounded-full border border-line-strong text-base font-semibold inline-flex items-center justify-center gap-2 hover:border-ink hover:bg-white transition-colors">
+                  See how it works
+                </a>
               </motion.div>
-
-              <motion.div
-                initial={{ opacity: 0, y: 20 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 1, delay: 1 }}
-                className="grid grid-cols-1 md:grid-cols-3 gap-6 max-w-3xl mx-auto"
+              <motion.dl
+                className="mt-12 grid grid-cols-3 gap-6 max-w-md border-t border-line pt-6"
+                initial={reduce ? false : { opacity: 0 }}
+                animate={{ opacity: 1 }}
+                transition={{ duration: 0.8, delay: 0.7 }}
               >
-                {stats.map((stat, index) => (
-                  <motion.div
-                    key={stat.label}
-                    initial={{ opacity: 0, scale: 0.8 }}
-                    animate={{ opacity: 1, scale: 1 }}
-                    transition={{ delay: 1.2 + index * 0.1 }}
-                    className="bg-white/80 backdrop-blur-sm rounded-2xl p-8 shadow-lg border border-yellow-200/50 text-center"
-                  >
-                    <div className="text-4xl font-bold text-transparent bg-clip-text bg-gradient-to-r from-yellow-500 to-amber-600 mb-1">
-                      {stat.number}
-                    </div>
-                    <div className="text-sm text-gray-600 font-medium">{stat.label}</div>
-                  </motion.div>
+                {[
+                  ['400+', 'volunteers'],
+                  ['Key Club', 'partner'],
+                  ['GPS', 'check-in'],
+                ].map(([v, l]) => (
+                  <div key={l}>
+                    <dt className="display text-2xl sm:text-3xl">{v}</dt>
+                    <dd className="label-mono mt-1">{l}</dd>
+                  </div>
                 ))}
-              </motion.div>
+              </motion.dl>
             </motion.div>
-
-            <motion.div
-              className="absolute bottom-10 left-1/2 -translate-x-1/2"
-              animate={{ y: [0, 10, 0] }}
-              transition={{ duration: 2, repeat: Infinity }}
-            >
-              <div className="w-6 h-10 border-2 border-yellow-500 rounded-full flex items-start justify-center p-2">
-                <motion.div
-                  className="w-1.5 h-1.5 bg-yellow-500 rounded-full"
-                  animate={{ y: [0, 12, 0] }}
-                  transition={{ duration: 2, repeat: Infinity }}
-                />
-              </div>
+            <motion.div style={{ y: mockY }} className="lg:col-span-5 relative pb-8">
+              <ProductMock />
             </motion.div>
-          </section>
+          </div>
+        </section>
 
-          <section className="relative py-32 px-6 bg-gradient-to-b from-white to-yellow-50">
-            <div className="max-w-7xl mx-auto">
-              <motion.div
-                initial={{ opacity: 0, y: 30 }}
-                whileInView={{ opacity: 1, y: 0 }}
-                viewport={{ once: true }}
-                transition={{ duration: 0.8 }}
-                className="text-center mb-20"
-              >
-                <h2 className="text-5xl sm:text-6xl font-bold mb-6 text-gray-900">
-                  Everything You Need,{' '}
-                  <span className="text-transparent bg-clip-text bg-gradient-to-r from-yellow-500 to-amber-600">
-                    All in One Place
+        {/* Marquee */}
+        <div className="border-y border-line py-4 overflow-hidden" aria-hidden>
+          <div className="flex w-max animate-marquee">
+            {[0, 1].map((k) => (
+              <div key={k} className="flex items-center shrink-0">
+                {marquee.map((m) => (
+                  <span key={m + k} className="flex items-center">
+                    <span className="display text-2xl sm:text-3xl px-6 whitespace-nowrap">{m}</span>
+                    <span className="hex w-3 h-3 bg-honey" />
                   </span>
-                </h2>
-                <p className="text-xl text-gray-600 max-w-2xl mx-auto">
-                  Powerful features designed to streamline volunteer management and maximize your impact
-                </p>
-              </motion.div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
-                {features.map((feature, index) => (
-                  <motion.div
-                    key={feature.title}
-                    initial={{ opacity: 0, y: 30 }}
-                    whileInView={{ opacity: 1, y: 0 }}
-                    viewport={{ once: true }}
-                    transition={{ duration: 0.6, delay: index * 0.1 }}
-                    whileHover={{ y: -8, scale: 1.02 }}
-                    className="group relative"
-                  >
-                    <div className="absolute inset-0 bg-gradient-to-br from-yellow-400/20 to-amber-500/20 rounded-3xl blur-xl opacity-0 group-hover:opacity-100 transition-opacity duration-500" />
-                    <div className="relative h-full bg-white rounded-3xl p-8 shadow-xl border border-yellow-200/50 hover:shadow-2xl hover:border-yellow-300 transition-all duration-300">
-                      <div className="w-16 h-16 bg-gradient-to-br from-yellow-400 to-amber-500 rounded-2xl flex items-center justify-center mb-6 shadow-lg shadow-yellow-500/30 text-white">
-                        {feature.icon}
-                      </div>
-                      <h3 className="text-2xl font-bold mb-4 text-gray-900">{feature.title}</h3>
-                      <p className="text-gray-600 leading-relaxed">{feature.description}</p>
-                    </div>
-                  </motion.div>
                 ))}
               </div>
-            </div>
-          </section>
+            ))}
+          </div>
+        </div>
 
-          <section className="relative py-32 px-6 bg-white">
-            <div className="max-w-7xl mx-auto">
-              <motion.div
-                initial={{ opacity: 0, y: 30 }}
-                whileInView={{ opacity: 1, y: 0 }}
-                viewport={{ once: true }}
-                transition={{ duration: 0.8 }}
-                className="text-center mb-16"
-              >
-                <h2 className="text-5xl sm:text-6xl font-bold mb-6 text-gray-900">
-                  Trusted by{' '}
-                  <span className="text-transparent bg-clip-text bg-gradient-to-r from-yellow-500 to-amber-600">
-                    400+ Users
-                  </span>
-                </h2>
-                <p className="text-xl text-gray-600 max-w-2xl mx-auto mb-8">
-                  Partner of KeyClub, empowering communities through volunteering
-                </p>
-                <div className="flex flex-wrap justify-center items-center gap-8 mt-12">
-                  <motion.div
-                    initial={{ opacity: 0, scale: 0.8 }}
-                    whileInView={{ opacity: 1, scale: 1 }}
-                    viewport={{ once: true }}
-                    transition={{ duration: 0.6, delay: 0.1 }}
-                    className="bg-gradient-to-br from-yellow-50 to-amber-50 rounded-2xl px-8 py-6 border-2 border-yellow-200"
-                  >
-                    <p className="text-2xl font-bold text-gray-900">KeyClub</p>
-                  </motion.div>
-                </div>
-              </motion.div>
-            </div>
-          </section>
-
-          <section className="relative py-32 px-6 bg-gradient-to-br from-yellow-400 via-amber-500 to-yellow-600">
-            <div className="absolute inset-0 overflow-hidden">
-              {[...Array(20)].map((_, i) => (
-                <motion.div
-                  key={i}
-                  className="absolute w-2 h-2 bg-white/20 rounded-full"
-                  style={{
-                    left: `${Math.random() * 100}%`,
-                    top: `${Math.random() * 100}%`,
-                  }}
-                  animate={{
-                    scale: [0, 1, 0],
-                    opacity: [0, 1, 0],
-                  }}
-                  transition={{
-                    duration: 3 + Math.random() * 2,
-                    repeat: Infinity,
-                    delay: Math.random() * 2,
-                  }}
-                />
+        {/* How it works */}
+        <section id="how" className="py-24 lg:py-32 scroll-mt-20">
+          <div className="max-w-[1400px] mx-auto px-5 sm:px-8">
+            <Reveal className="grid lg:grid-cols-12 gap-8 mb-16">
+              <p className="label-mono lg:col-span-3">01 / How it works</p>
+              <h2 className="display text-4xl sm:text-5xl lg:text-6xl lg:col-span-9 text-balance">
+                Three steps from a group chat to a chapter that runs itself.
+              </h2>
+            </Reveal>
+            <div className="grid md:grid-cols-3 border-t border-line">
+              {steps.map((s, i) => (
+                <Reveal key={s.n} delay={i * 0.1} className="py-10 md:pr-10 md:border-r border-line last:border-r-0 border-b md:border-b-0">
+                  <p className="display text-6xl lg:text-7xl text-paper-3 leading-none">{s.n}</p>
+                  <h3 className="display text-2xl mt-6">{s.title}</h3>
+                  <p className="mt-3 text-ink-soft leading-relaxed">{s.body}</p>
+                </Reveal>
               ))}
             </div>
+          </div>
+        </section>
 
-            <div className="max-w-6xl mx-auto relative z-10">
-              <motion.div
-                initial={{ opacity: 0, y: 30 }}
-                whileInView={{ opacity: 1, y: 0 }}
-                viewport={{ once: true }}
-                transition={{ duration: 0.8 }}
-                className="text-center mb-16"
-              >
-                <h2 className="text-5xl sm:text-6xl font-bold mb-6 text-white">
-                  Why Choose HIVE?
-                </h2>
-                <p className="text-xl text-white/90 max-w-2xl mx-auto">
-                  Partner of KeyClub, trusted by 400+ users
-                </p>
-              </motion.div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                {benefits.map((benefit, index) => (
-                  <motion.div
-                    key={benefit}
-                    initial={{ opacity: 0, x: index % 2 === 0 ? -20 : 20 }}
-                    whileInView={{ opacity: 1, x: 0 }}
-                    viewport={{ once: true }}
-                    transition={{ duration: 0.6, delay: index * 0.1 }}
-                    className="flex items-center gap-4 bg-white/10 backdrop-blur-sm rounded-2xl p-6 border border-white/20"
-                  >
-                    <div className="w-12 h-12 bg-white rounded-xl flex items-center justify-center flex-shrink-0 shadow-lg">
-                      <Check className="w-6 h-6 text-yellow-500" />
+        {/* Features */}
+        <section id="product" className="py-24 lg:py-32 bg-paper-2 border-y border-line scroll-mt-20">
+          <div className="max-w-[1400px] mx-auto px-5 sm:px-8">
+            <Reveal className="grid lg:grid-cols-12 gap-8 mb-16">
+              <p className="label-mono lg:col-span-3">02 / The product</p>
+              <div className="lg:col-span-9">
+                <h2 className="display text-4xl sm:text-5xl lg:text-6xl text-balance">Built around the moment a volunteer shows up.</h2>
+                <p className="mt-6 max-w-2xl text-lg text-ink-soft">Not a CRM with a volunteer tab. Everything in HIVE exists to make an event easy to run and an hour easy to prove.</p>
+              </div>
+            </Reveal>
+            <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
+              {features.map((f, i) => (
+                <Reveal key={f.title} delay={(i % 3) * 0.08} className={`${f.span || ''}`}>
+                  <article className="surface h-full p-7 sm:p-8 flex flex-col hover:border-ink/30 transition-colors">
+                    <div className="flex items-center justify-between">
+                      <span className="w-10 h-10 rounded-full bg-paper-2 inline-flex items-center justify-center">
+                        <f.icon className="w-5 h-5" />
+                      </span>
+                      <span className="label-mono">0{i + 1}</span>
                     </div>
-                    <span className="text-lg font-semibold text-white">{benefit}</span>
-                  </motion.div>
+                    <h3 className="display text-2xl sm:text-[1.7rem] mt-8 text-balance">{f.title}</h3>
+                    <p className="mt-3 text-ink-soft leading-relaxed">{f.body}</p>
+                    <div className="mt-auto">
+                      <Demo kind={f.demo} />
+                    </div>
+                  </article>
+                </Reveal>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        {/* Proof */}
+        <section id="organizations" className="py-24 lg:py-32 scroll-mt-20">
+          <div className="max-w-[1400px] mx-auto px-5 sm:px-8 grid lg:grid-cols-12 gap-10">
+            <Reveal className="lg:col-span-3">
+              <p className="label-mono">03 / Who uses it</p>
+            </Reveal>
+            <div className="lg:col-span-9">
+              <Reveal>
+                <h2 className="display text-4xl sm:text-5xl lg:text-6xl text-balance">
+                  Built with Key Club chapters, for every club with hours to keep.
+                </h2>
+              </Reveal>
+              <div className="mt-14 grid sm:grid-cols-3 gap-px bg-line border border-line rounded-2xl overflow-hidden">
+                {[
+                  { v: '400+', l: 'volunteers on HIVE' },
+                  { v: 'Key Club', l: 'official partner' },
+                  { v: '1 code', l: 'to onboard a chapter' },
+                ].map((s, i) => (
+                  <Reveal key={s.l} delay={i * 0.08} className="bg-paper p-8">
+                    <p className="display text-4xl sm:text-5xl">{s.v}</p>
+                    <p className="label-mono mt-3">{s.l}</p>
+                  </Reveal>
                 ))}
               </div>
-            </div>
-          </section>
-
-          <section className="relative py-32 px-6 bg-white">
-            <div className="max-w-5xl mx-auto">
-              <motion.div
-                initial={{ opacity: 0, scale: 0.9 }}
-                whileInView={{ opacity: 1, scale: 1 }}
-                viewport={{ once: true }}
-                transition={{ duration: 0.8 }}
-                className="relative"
-              >
-                <div className="absolute inset-0 bg-gradient-to-br from-yellow-400/30 to-amber-500/30 rounded-3xl blur-3xl" />
-                <div className="relative bg-gradient-to-br from-yellow-400 to-amber-500 rounded-3xl p-16 text-center shadow-2xl">
-                  <motion.div
-                    animate={{
-                      rotate: 360,
-                      scale: [1, 1.1, 1],
-                    }}
-                    transition={{
-                      rotate: { duration: 8, repeat: Infinity, ease: 'linear' },
-                      scale: { duration: 3, repeat: Infinity }
-                    }}
-                    className="w-24 h-24 bg-white mx-auto mb-8 shadow-2xl"
-                    style={{
-                      clipPath: 'polygon(30% 0%, 70% 0%, 100% 50%, 70% 100%, 30% 100%, 0% 50%)'
-                    }}
-                  />
-                  <h2 className="text-5xl sm:text-6xl font-bold mb-6 text-white">
-                    Ready to Make an Impact?
-                  </h2>
-                  <p className="text-xl text-white/95 mb-10 max-w-2xl mx-auto leading-relaxed">
-                    Join 400+ users as a partner of KeyClub, making a difference in their communities every day.
-                  </p>
-                  <Link href="/signup">
-                    <motion.button
-                      className="group px-10 py-5 rounded-2xl bg-white text-gray-900 font-bold text-lg shadow-2xl hover:shadow-3xl transition-all flex items-center gap-3 mx-auto"
-                      whileHover={{ scale: 1.05, y: -3 }}
-                      whileTap={{ scale: 0.95 }}
-                    >
-                      Get Started Free
-                      <ArrowRight className="w-6 h-6 group-hover:translate-x-2 transition-transform" />
-                    </motion.button>
+              <Reveal className="mt-10 grid sm:grid-cols-2 gap-4">
+                <div className="surface p-7">
+                  <Users className="w-5 h-5 mb-6" />
+                  <h3 className="display text-2xl">For volunteers</h3>
+                  <p className="mt-3 text-ink-soft">One account, every organization you give time to. Your hours follow you.</p>
+                  <Link href="/signup" className="mt-6 inline-flex items-center gap-1.5 text-sm font-semibold border-b border-ink/30 hover:border-ink pb-0.5">
+                    Create a volunteer account <ArrowUpRight className="w-4 h-4" />
                   </Link>
                 </div>
-              </motion.div>
-            </div>
-          </section>
-
-          <footer className="relative py-16 px-6 bg-gradient-to-br from-gray-900 to-gray-800 text-white">
-            <div className="max-w-7xl mx-auto">
-              <div className="flex flex-col items-center text-center mb-8">
-                <div className="flex items-center gap-3 mb-4">
-                  <motion.div
-                    animate={{ rotate: 360 }}
-                    transition={{ duration: 8, repeat: Infinity, ease: 'linear' }}
-                    className="w-12 h-12 bg-gradient-to-br from-yellow-400 to-amber-500 shadow-lg"
-                    style={{
-                      clipPath: 'polygon(30% 0%, 70% 0%, 100% 50%, 70% 100%, 30% 100%, 0% 50%)'
-                    }}
-                  />
-                  <span className="text-3xl font-bold">HIVE</span>
+                <div className="surface p-7 bg-ink text-paper border-ink">
+                  <Shield className="w-5 h-5 mb-6 text-honey" />
+                  <h3 className="display text-2xl">For organizations</h3>
+                  <p className="mt-3 text-paper/70">Set up your chapter, share the code, run your first event this week.</p>
+                  <Link href="/signup" className="mt-6 inline-flex items-center gap-1.5 text-sm font-semibold text-honey border-b border-honey/40 hover:border-honey pb-0.5">
+                    Set up an organization <ArrowUpRight className="w-4 h-4" />
+                  </Link>
                 </div>
-                <p className="text-gray-400 text-lg">
-                  Empowering communities through volunteering
-                </p>
-              </div>
-              <div className="border-t border-gray-700 pt-8 text-center">
-                <p className="text-gray-400">
-                  &copy; 2025 HIVE. All rights reserved.
-                </p>
-              </div>
+              </Reveal>
             </div>
-          </footer>
-        </motion.div>
-      )}
-    </>
+          </div>
+        </section>
+
+        {/* CTA */}
+        <section className="bg-ink text-paper">
+          <div className="max-w-[1400px] mx-auto px-5 sm:px-8 py-28 lg:py-40">
+            <Reveal>
+              <p className="label-mono !text-paper/50 mb-8">Ready when you are</p>
+              <h2 className="display text-[3rem] leading-[0.95] sm:text-7xl lg:text-[7.5rem] text-balance">
+                Run your next event <span className="display-italic text-honey">on HIVE.</span>
+              </h2>
+            </Reveal>
+            <Reveal delay={0.1} className="mt-12 flex flex-col sm:flex-row gap-3">
+              <Link href={appHref} className="h-13 px-8 rounded-full bg-honey text-ink text-base font-semibold inline-flex items-center justify-center gap-2 hover:bg-honey-deep transition-colors">
+                {user ? 'Open your dashboard' : 'Create a free account'} <ArrowRight className="w-4 h-4" />
+              </Link>
+              <Link href="/login" className="h-13 px-8 rounded-full border border-paper/25 text-base font-semibold inline-flex items-center justify-center hover:bg-paper/10 transition-colors">
+                Sign in
+              </Link>
+            </Reveal>
+          </div>
+        </section>
+      </main>
+
+      <footer className="border-t border-line">
+        <div className="max-w-[1400px] mx-auto px-5 sm:px-8 py-14 grid gap-10 md:grid-cols-12">
+          <div className="md:col-span-5">
+            <Link href="/" className="flex items-center gap-2.5">
+              <HiveMark className="w-6 h-6" />
+              <span className="display text-xl tracking-tight">HIVE</span>
+            </Link>
+            <p className="mt-4 max-w-sm text-ink-soft">Volunteer management for organizations that want their hours to mean something.</p>
+          </div>
+          <div className="md:col-span-2">
+            <p className="label-mono mb-4">Product</p>
+            <ul className="space-y-2 text-sm text-ink-soft">
+              <li><a href="#product" className="hover:text-ink">Features</a></li>
+              <li><a href="#how" className="hover:text-ink">How it works</a></li>
+              <li><Link href="/signup" className="hover:text-ink">Get started</Link></li>
+            </ul>
+          </div>
+          <div className="md:col-span-2">
+            <p className="label-mono mb-4">Account</p>
+            <ul className="space-y-2 text-sm text-ink-soft">
+              <li><Link href="/login" className="hover:text-ink">Sign in</Link></li>
+              <li><Link href="/signup" className="hover:text-ink">Create account</Link></li>
+              <li><Link href="/forgot-password" className="hover:text-ink">Reset password</Link></li>
+            </ul>
+          </div>
+          <div className="md:col-span-3">
+            <p className="label-mono mb-4">Legal</p>
+            <ul className="space-y-2 text-sm text-ink-soft">
+              <li><Link href="/terms" className="hover:text-ink">Terms of service</Link></li>
+              <li><Link href="/privacy" className="hover:text-ink">Privacy policy</Link></li>
+            </ul>
+          </div>
+        </div>
+        <div className="border-t border-line">
+          <div className="max-w-[1400px] mx-auto px-5 sm:px-8 py-5 flex flex-col sm:flex-row justify-between gap-2 label-mono">
+            <span>© {new Date().getFullYear()} HIVE</span>
+            <span>hive-app.org</span>
+          </div>
+        </div>
+      </footer>
+    </div>
   );
 }

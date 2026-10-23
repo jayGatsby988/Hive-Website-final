@@ -10,45 +10,44 @@ interface HiveCardProps {
   onClick?: () => void;
   hoverable?: boolean;
   delay?: number;
+  /** Render without entrance animation (for dense lists). */
+  static?: boolean;
 }
 
 export default function HiveCard({
   children,
   className,
   onClick,
-  hoverable = true,
+  hoverable = false,
   delay = 0,
+  static: isStatic = false,
 }: HiveCardProps) {
+  const interactive = hoverable || !!onClick;
+
   return (
     <motion.div
       className={cn(
-        'bg-white/70 backdrop-blur-lg rounded-2xl shadow-lg p-6 transition-all duration-300 border border-white/20',
-        'hover:bg-white/90 hover:shadow-2xl',
-        hoverable && 'cursor-pointer card-hover',
-        onClick && 'cursor-pointer',
+        'surface p-6 shadow-hive-card',
+        interactive &&
+          'cursor-pointer transition-[border-color,transform,box-shadow] duration-200 ease-out hover:border-ink/30 hover:shadow-hive-lift hover:-translate-y-0.5',
         className
       )}
-      initial={{ opacity: 0, y: 30, scale: 0.95 }}
-      animate={{ opacity: 1, y: 0, scale: 1 }}
-      transition={{ 
-        duration: 0.5, 
-        ease: [0.4, 0, 0.2, 1], 
-        delay,
-        type: "spring",
-        stiffness: 100
-      }}
-      whileHover={
-        hoverable
-          ? {
-              y: -12,
-              scale: 1.02,
-              boxShadow: '0 20px 60px rgba(250, 204, 21, 0.3)',
-              transition: { duration: 0.3, ease: [0.4, 0, 0.2, 1] },
+      initial={isStatic ? false : { opacity: 0, y: 12 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.45, ease: [0.2, 0.7, 0.2, 1], delay }}
+      onClick={onClick}
+      role={onClick ? 'button' : undefined}
+      tabIndex={onClick ? 0 : undefined}
+      onKeyDown={
+        onClick
+          ? (e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                onClick();
+              }
             }
           : undefined
       }
-      whileTap={onClick ? { scale: 0.98 } : undefined}
-      onClick={onClick}
     >
       {children}
     </motion.div>

@@ -2,211 +2,152 @@
 
 import { useEffect, useState, useCallback } from 'react';
 import { useParams } from 'next/navigation';
+import Link from 'next/link';
+import { motion } from 'framer-motion';
+import { Clock, Calendar, Building2, Activity, RefreshCw, ArrowUpRight } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/contexts/AuthContext';
+import { useOrganization } from '@/contexts/OrganizationContext';
 import HiveCard from '@/components/common/HiveCard';
-import { Clock, Calendar, Users, TrendingUp, Award, Activity, RefreshCw, AlertCircle } from 'lucide-react';
-import { motion } from 'framer-motion';
 import HiveButton from '@/components/common/HiveButton';
+import StatCard from '@/components/dashboard/StatCard';
 
 interface VolunteerStats {
   totalHours: number;
-  totalMinutes: number;
-  totalSeconds: number;
   totalEvents: number;
   organizationName: string;
   recentEvents: Array<{
     id: string;
+    eventId: string;
     title: string;
     date: string;
     hours: number;
-    minutes: number;
-    seconds: number;
   }>;
   allOrgsStats: Array<{
     orgId: string;
     orgName: string;
     totalHours: number;
-    totalMinutes: number;
-    totalSeconds: number;
     eventCount: number;
   }>;
+}
+
+/** 12.5 → "12h 30m"; 0.25 → "15m"; 0 → "0h". */
+function fmtHours(decimal: number) {
+  const total = Math.round(decimal * 60);
+  const h = Math.floor(total / 60);
+  const m = total % 60;
+  if (h === 0 && m > 0) return `${m}m`;
+  return m > 0 ? `${h}h ${m}m` : `${h}h`;
+}
+
+function fmtDate(d: string) {
+  if (!d) return '';
+  const dt = new Date(d.length <= 10 ? d + 'T00:00:00' : d);
+  return isNaN(dt.getTime()) ? d : dt.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
 }
 
 export default function StatsPage() {
   const params = useParams();
   const orgId = params?.id as string;
   const { user } = useAuth();
+  const { selectedOrg } = useOrganization();
   const [stats, setStats] = useState<VolunteerStats | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
 
-  const loadStats = useCallback(async (isRefresh = false) => {
-    if (!user) return;
+  const loadStats = useCallback(
+    async (isRefresh = false) => {
+      if (!user) return;
 
-    try {
-      if (isRefresh) {
-        setRefreshing(true);
-      } else {
-        setLoading(true);
-      }
-      setError(null);
-      console.log('[Stats] Loading stats for user:', user.id, 'org:', orgId);
+      try {
+        if (isRefresh) setRefreshing(true);
+        else setLoading(true);
+        setError(null);
 
-      // Get current organization name
-      const { data: org, error: orgError } = await supabase
-        .from('organizations')
-        .select('name')
-        .eq('id', orgId)
-        .single();
-      
-      if (orgError) console.error('[Stats] Error fetching org:', orgError);
-      console.log('[Stats] Organization:', org);
+        // Current organization name
+        const { data: org, error: orgError } = await supabase.from('organizations').select('name').eq('id', orgId).maybeSingle();
+        if (orgError) console.error('[Stats] Error fetching org:', orgError);
 
-      // Get all volunteer hours for this user in this organization (without joins first)
-      const { data: hours, error: hoursError } = await supabase
-        .from('volunteer_hours')
-        .select('id, hours, date, event_id, organization_id')
-        .eq('user_id', user.id)
-        .eq('organization_id', orgId)
-        .order('date', { ascending: false });
+        // This user's hours in this organization
+        const { data: hours, error: hoursError } = await supabase
+          .from('volunteer_hours')
+          .select('id, hours, date, event_id, organization_id')
+          .eq('user_id', user.id)
+          .eq('organization_id', orgId)
+          .order('date', { ascending: false });
+        if (hoursError) throw hoursError;
 
-      if (hoursError) console.error('[Stats] Error fetching hours:', hoursError);
-      console.log('[Stats] Volunteer hours for this org:', hours?.length || 0, 'records');
-      console.log('[Stats] Raw hours data:', hours);
+        // This user's hours everywhere
+        const { data: allHours, error: allHoursError } = await supabase
+          .from('volunteer_hours')
+          .select('id, hours, organization_id, event_id')
+          .eq('user_id', user.id);
+        if (allHoursError) throw allHoursError;
 
-      // Get all volunteer hours across all organizations (without joins)
-      const { data: allHours, error: allHoursError } = await supabase
-        .from('volunteer_hours')
-        .select('id, hours, organization_id, event_id')
-        .eq('user_id', user.id);
+        const totalHours = (hours || []).reduce((sum: number, h: any) => sum + Number(h.hours || 0), 0);
+        const uniqueEvents = new Set((hours || []).map((h: any) => h.event_id).filter(Boolean));
 
-      if (allHoursError) console.error('[Stats] Error fetching all hours:', allHoursError);
-      console.log('[Stats] All volunteer hours across orgs:', allHours?.length || 0, 'records');
+        // Event titles for the recent list
+        const eventIds = Array.from(uniqueEvents).slice(0, 10) as string[];
+        const eventMap = new Map<string, string>();
+        if (eventIds.length > 0) {
+          const { data: events } = await supabase.from('events').select('id, title').in('id', eventIds);
+          (events || []).forEach((e: any) => eventMap.set(e.id, e.title));
+        }
 
-      // Calculate total hours/minutes/seconds for this organization
-      const totalHoursDecimal = hours?.reduce((sum: number, h: any) => sum + (h.hours || 0), 0) || 0;
-      console.log('[Stats] Total hours decimal:', totalHoursDecimal);
-      
-      const totalHours = Math.floor(totalHoursDecimal);
-      const remainingMinutes = (totalHoursDecimal - totalHours) * 60;
-      const totalMinutes = Math.floor(remainingMinutes);
-      const totalSeconds = Math.floor((remainingMinutes - totalMinutes) * 60);
-      
-      console.log('[Stats] Formatted time:', {
-        hours: totalHours,
-        minutes: totalMinutes,
-        seconds: totalSeconds
-      });
-
-      // Get unique events
-      const uniqueEvents = new Set(hours?.map((h: any) => h.event_id).filter(Boolean) || []);
-
-      // Fetch event details separately
-      const eventIds = Array.from(uniqueEvents).slice(0, 10);
-      const { data: events } = await supabase
-        .from('events')
-        .select('id, title')
-        .in('id', eventIds.length > 0 ? eventIds : ['']);
-
-      const eventMap = new Map((events || []).map((e: any) => [e.id, e.title]));
-
-      // Get recent events with hours
-      const recentEvents = (hours || [])
-        .filter((h: any) => h.event_id)
-        .slice(0, 10)
-        .map((h: any) => {
-          const eventHours = h.hours || 0;
-          const hrs = Math.floor(eventHours);
-          const mins = Math.floor((eventHours - hrs) * 60);
-          const secs = Math.floor(((eventHours - hrs) * 60 - mins) * 60);
-
-          return {
-            id: h.event_id || '',
-            title: eventMap.get(h.event_id) || 'Unknown Event',
+        const recentEvents = (hours || [])
+          .filter((h: any) => h.event_id)
+          .slice(0, 10)
+          .map((h: any) => ({
+            id: h.id,
+            eventId: h.event_id,
+            title: eventMap.get(h.event_id) || 'Event',
             date: h.date || '',
-            hours: hrs,
-            minutes: mins,
-            seconds: secs
-          };
+            hours: Number(h.hours || 0),
+          }));
+
+        // Organization names for the cross-organization summary
+        const allOrgIds = Array.from(new Set((allHours || []).map((h: any) => h.organization_id).filter(Boolean))) as string[];
+        const orgNameMap = new Map<string, string>();
+        if (allOrgIds.length > 0) {
+          const { data: organizations } = await supabase.from('organizations').select('id, name').in('id', allOrgIds);
+          (organizations || []).forEach((o: any) => orgNameMap.set(o.id, o.name));
+        }
+
+        const orgStatsMap = new Map<string, { orgId: string; orgName: string; totalHours: number; eventIds: Set<string> }>();
+        (allHours || []).forEach((h: any) => {
+          const id = h.organization_id;
+          if (!id) return;
+          if (!orgStatsMap.has(id)) {
+            orgStatsMap.set(id, { orgId: id, orgName: orgNameMap.get(id) || 'Organization', totalHours: 0, eventIds: new Set() });
+          }
+          const entry = orgStatsMap.get(id)!;
+          entry.totalHours += Number(h.hours || 0);
+          if (h.event_id) entry.eventIds.add(h.event_id);
         });
 
-      // Fetch organization names separately
-      const allOrgIds = Array.from(new Set((allHours || []).map((h: any) => h.organization_id).filter(Boolean)));
-      const { data: organizations } = await supabase
-        .from('organizations')
-        .select('id, name')
-        .in('id', allOrgIds.length > 0 ? allOrgIds : ['']);
+        const allOrgsStats = Array.from(orgStatsMap.values())
+          .map((os) => ({ orgId: os.orgId, orgName: os.orgName, totalHours: os.totalHours, eventCount: os.eventIds.size }))
+          .sort((a, b) => b.totalHours - a.totalHours);
 
-      const orgNameMap = new Map((organizations || []).map((o: any) => [o.id, o.name]));
-
-      // Calculate stats by organization
-      const orgStatsMap = new Map<string, {
-        orgId: string;
-        orgName: string;
-        totalHours: number;
-        eventIds: Set<string>;
-      }>();
-
-      (allHours || []).forEach((h: any) => {
-        const orgId = h.organization_id;
-        if (!orgId) return;
-
-        const orgName = orgNameMap.get(orgId) as string || 'Unknown Organization';
-        
-        if (!orgStatsMap.has(orgId)) {
-          orgStatsMap.set(orgId, {
-            orgId,
-            orgName: orgName as string,
-            totalHours: 0,
-            eventIds: new Set()
-          });
-        }
-
-        const orgStats = orgStatsMap.get(orgId)!;
-        orgStats.totalHours += h.hours || 0;
-        if (h.event_id) {
-          orgStats.eventIds.add(h.event_id);
-        }
-      });
-
-      // Convert orgStatsMap to array with formatted times
-      const allOrgsStats = Array.from(orgStatsMap.values()).map(os => {
-        const totalHrsDecimal = os.totalHours;
-        const hrs = Math.floor(totalHrsDecimal);
-        const mins = Math.floor((totalHrsDecimal - hrs) * 60);
-        const secs = Math.floor(((totalHrsDecimal - hrs) * 60 - mins) * 60);
-
-        return {
-          orgId: os.orgId,
-          orgName: os.orgName,
-          totalHours: hrs,
-          totalMinutes: mins,
-          totalSeconds: secs,
-          eventCount: os.eventIds.size
-        };
-      });
-
-      setStats({
-        totalHours,
-        totalMinutes,
-        totalSeconds,
-        totalEvents: uniqueEvents.size,
-        organizationName: org?.name || 'Unknown',
-        recentEvents,
-        allOrgsStats
-      });
-      
-      console.log('[Stats] ✅ Stats loaded successfully');
-    } catch (err) {
-      console.error('[Stats] ❌ Failed to load stats:', err);
-      setError(err instanceof Error ? err.message : 'Failed to load stats');
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  }, [user, orgId]);
+        setStats({
+          totalHours,
+          totalEvents: uniqueEvents.size,
+          organizationName: org?.name || selectedOrg?.name || 'This organization',
+          recentEvents,
+          allOrgsStats,
+        });
+      } catch (err) {
+        console.error('[Stats] Failed to load stats:', err);
+        setError(err instanceof Error ? err.message : 'Could not load your stats.');
+      } finally {
+        setLoading(false);
+        setRefreshing(false);
+      }
+    },
+    [user, orgId, selectedOrg?.name]
+  );
 
   useEffect(() => {
     if (!user || !orgId) return;
@@ -215,230 +156,135 @@ export default function StatsPage() {
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center min-h-[400px]">
-        <div className="text-center">
-          <div className="w-16 h-16 border-4 border-hiveYellow border-t-transparent rounded-full animate-spin mx-auto mb-4"></div>
-          <p className="text-hiveGray">Loading your stats...</p>
-        </div>
+      <div className="flex items-center justify-center min-h-[40vh] text-sm text-ink-mute gap-3">
+        <span className="spinner" /> Loading your stats…
       </div>
     );
   }
 
-  if (!stats) {
-    return (
-      <div className="text-center py-12">
-        <Activity className="w-16 h-16 text-hiveGray mx-auto mb-4" />
-        <p className="text-hiveGray">No stats available</p>
-      </div>
-    );
-  }
+  const orgName = stats?.organizationName || selectedOrg?.name || 'This organization';
+  const avgPerEvent = stats && stats.totalEvents > 0 ? stats.totalHours / stats.totalEvents : 0;
+  const hasAnything = !!stats && (stats.recentEvents.length > 0 || stats.allOrgsStats.length > 0 || stats.totalHours > 0);
 
   return (
-    <div className="space-y-6">
-      {/* Error Display */}
-      {error && (
-        <HiveCard hoverable={false} className="bg-red-50 border-red-200">
-          <div className="flex items-center gap-3">
-            <AlertCircle className="w-6 h-6 text-red-500" />
-            <div>
-              <h3 className="font-bold text-red-800">Error Loading Stats</h3>
-              <p className="text-sm text-red-600">{error}</p>
-            </div>
-          </div>
-        </HiveCard>
-      )}
-
-      <div className="flex items-center justify-between">
+    <div className="space-y-8">
+      <motion.div
+        initial={{ opacity: 0, y: 12 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.5 }}
+        className="flex flex-col sm:flex-row sm:items-end justify-between gap-6"
+      >
         <div>
-          <h1 className="text-3xl font-bold text-hiveGray-dark mb-2">Your Volunteer Stats</h1>
-          <p className="text-hiveGray">Track your volunteer hours and contributions</p>
+          <p className="label-mono">{orgName}</p>
+          <h2 className="display text-4xl sm:text-5xl mt-2">Your volunteer stats</h2>
+          <p className="mt-3 text-ink-soft max-w-xl">Hours you have given here, event by event, and how this organization compares with your others.</p>
         </div>
-        <HiveButton
-          onClick={() => loadStats(true)}
-          disabled={refreshing}
-          variant="secondary"
-        >
-          <RefreshCw className={`w-4 h-4 mr-2 ${refreshing ? 'animate-spin' : ''}`} />
-          {refreshing ? 'Refreshing...' : 'Refresh'}
+        <HiveButton variant="outline" size="sm" loading={refreshing} onClick={() => loadStats(true)}>
+          <RefreshCw className="w-4 h-4" /> Refresh
         </HiveButton>
-      </div>
+      </motion.div>
 
-      {/* Current Organization Stats */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.1 }}
-        >
-          <HiveCard hoverable={false} className="bg-gradient-to-br from-blue-50 to-blue-100 border-blue-200">
-            <div className="flex items-center gap-4">
-              <div className="w-12 h-12 bg-blue-500 rounded-lg flex items-center justify-center">
-                <Clock className="w-6 h-6 text-white" />
-              </div>
-              <div>
-                <p className="text-sm text-hiveGray mb-1">Total Hours</p>
-                <p className="text-2xl font-bold text-hiveGray-dark">
-                  {stats.totalHours}h {stats.totalMinutes}m {stats.totalSeconds}s
-                </p>
-              </div>
-            </div>
-          </HiveCard>
-        </motion.div>
-
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.2 }}
-        >
-          <HiveCard hoverable={false} className="bg-gradient-to-br from-green-50 to-green-100 border-green-200">
-            <div className="flex items-center gap-4">
-              <div className="w-12 h-12 bg-green-500 rounded-lg flex items-center justify-center">
-                <Calendar className="w-6 h-6 text-white" />
-              </div>
-              <div>
-                <p className="text-sm text-hiveGray mb-1">Events Attended</p>
-                <p className="text-2xl font-bold text-hiveGray-dark">{stats.totalEvents}</p>
-              </div>
-            </div>
-          </HiveCard>
-        </motion.div>
-
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.3 }}
-        >
-          <HiveCard hoverable={false} className="bg-gradient-to-br from-purple-50 to-purple-100 border-purple-200">
-            <div className="flex items-center gap-4">
-              <div className="w-12 h-12 bg-purple-500 rounded-lg flex items-center justify-center">
-                <Users className="w-6 h-6 text-white" />
-              </div>
-              <div>
-                <p className="text-sm text-hiveGray mb-1">Organization</p>
-                <p className="text-lg font-bold text-hiveGray-dark truncate">{stats.organizationName}</p>
-              </div>
-            </div>
-          </HiveCard>
-        </motion.div>
-
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.4 }}
-        >
-          <HiveCard hoverable={false} className="bg-gradient-to-br from-yellow-50 to-yellow-100 border-yellow-200">
-            <div className="flex items-center gap-4">
-              <div className="w-12 h-12 bg-hiveYellow rounded-lg flex items-center justify-center">
-                <TrendingUp className="w-6 h-6 text-white" />
-              </div>
-              <div>
-                <p className="text-sm text-hiveGray mb-1">Avg Hours/Event</p>
-                <p className="text-2xl font-bold text-hiveGray-dark">
-                  {stats.totalEvents > 0
-                    ? ((stats.totalHours + stats.totalMinutes / 60 + stats.totalSeconds / 3600) / stats.totalEvents).toFixed(2)
-                    : '0.00'}
-                </p>
-              </div>
-            </div>
-          </HiveCard>
-        </motion.div>
-      </div>
-
-      {/* Recent Events */}
-      {stats.recentEvents.length > 0 && (
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.5 }}
-        >
-          <HiveCard hoverable={false}>
-            <div className="flex items-center gap-3 mb-6">
-              <Award className="w-6 h-6 text-hiveYellow" />
-              <h2 className="text-xl font-bold text-hiveGray-dark">Recent Events</h2>
-            </div>
-            <div className="space-y-3">
-              {stats.recentEvents.map((event, index) => (
-                <motion.div
-                  key={event.id}
-                  initial={{ opacity: 0, x: -20 }}
-                  animate={{ opacity: 1, x: 0 }}
-                  transition={{ delay: 0.6 + index * 0.05 }}
-                  className="flex items-center justify-between p-4 bg-gray-50 rounded-lg hover:bg-gray-100 transition-colors"
-                >
-                  <div>
-                    <p className="font-semibold text-hiveGray-dark">{event.title}</p>
-                    <p className="text-sm text-hiveGray">{new Date(event.date).toLocaleDateString()}</p>
-                  </div>
-                  <div className="text-right">
-                    <p className="font-bold text-hiveYellow">
-                      {event.hours}h {event.minutes}m {event.seconds}s
-                    </p>
-                  </div>
-                </motion.div>
-              ))}
-            </div>
-          </HiveCard>
-        </motion.div>
+      {error && (
+        <p role="alert" className="text-sm rounded-xl px-4 py-3 border bg-red-50 border-red-200 text-red-800">
+          {error}
+        </p>
       )}
 
-      {/* All Organizations Stats */}
-      {stats.allOrgsStats.length > 0 && (
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.7 }}
-        >
-          <HiveCard hoverable={false}>
-            <div className="flex items-center gap-3 mb-6">
-              <TrendingUp className="w-6 h-6 text-hiveYellow" />
-              <h2 className="text-xl font-bold text-hiveGray-dark">All Organizations</h2>
-            </div>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {stats.allOrgsStats.map((org, index) => (
-                <motion.div
-                  key={org.orgId}
-                  initial={{ opacity: 0, scale: 0.95 }}
-                  animate={{ opacity: 1, scale: 1 }}
-                  transition={{ delay: 0.8 + index * 0.05 }}
-                  className="p-4 bg-gradient-to-br from-hiveYellow/10 to-hiveYellow/5 rounded-lg border border-hiveYellow/20"
-                >
-                  <h3 className="font-bold text-hiveGray-dark mb-2">{org.orgName}</h3>
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between">
-                      <span className="text-sm text-hiveGray">Total Hours:</span>
-                      <span className="font-semibold text-hiveYellow">
-                        {org.totalHours}h {org.totalMinutes}m {org.totalSeconds}s
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between">
-                      <span className="text-sm text-hiveGray">Events:</span>
-                      <span className="font-semibold text-hiveGray-dark">{org.eventCount}</span>
-                    </div>
-                  </div>
-                </motion.div>
-              ))}
-            </div>
-          </HiveCard>
-        </motion.div>
-      )}
+      {stats && (
+        <>
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+            <StatCard title="Hours here" value={fmtHours(stats.totalHours)} icon={Clock} note={`in ${orgName}`} />
+            <StatCard title="Events attended" value={stats.totalEvents} icon={Calendar} note="with hours logged" delay={0.05} />
+            <StatCard title="Per event" value={fmtHours(avgPerEvent)} icon={Activity} note="average" delay={0.1} />
+            <StatCard
+              title="Organizations"
+              value={stats.allOrgsStats.length}
+              icon={Building2}
+              note={`${fmtHours(stats.allOrgsStats.reduce((s, o) => s + o.totalHours, 0))} across all`}
+              delay={0.15}
+            />
+          </div>
 
-      {/* Empty State */}
-      {stats.recentEvents.length === 0 && stats.allOrgsStats.length === 0 && (
-        <motion.div
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          transition={{ delay: 0.5 }}
-        >
-          <HiveCard hoverable={false} className="text-center py-12">
-            <Activity className="w-16 h-16 text-hiveGray mx-auto mb-4" />
-            <h3 className="text-xl font-bold text-hiveGray-dark mb-2">No Activity Yet</h3>
-            <p className="text-hiveGray">
-              Start attending events to see your volunteer stats!
-            </p>
-          </HiveCard>
-        </motion.div>
+          {!hasAnything ? (
+            <HiveCard delay={0.2}>
+              <p className="label-mono">Nothing logged yet</p>
+              <h3 className="display text-2xl mt-2">Your hours will show up here</h3>
+              <p className="text-sm text-ink-soft mt-2 max-w-lg">
+                Sign up for an event and check in when you arrive; your time is recorded automatically. You can also log hours yourself.
+              </p>
+              <div className="mt-5 flex flex-wrap gap-2">
+                <Link
+                  href={`/organizations/${orgId}/events`}
+                  className="h-9 px-4 rounded-full bg-ink text-paper text-sm font-semibold inline-flex items-center gap-2 hover:bg-ink-soft"
+                >
+                  Browse events <ArrowUpRight className="w-4 h-4" />
+                </Link>
+                <Link
+                  href="/volunteer-hours"
+                  className="h-9 px-4 rounded-full border border-line-strong text-sm font-semibold inline-flex items-center gap-2 hover:border-ink"
+                >
+                  Log hours
+                </Link>
+              </div>
+            </HiveCard>
+          ) : (
+            <div className="grid lg:grid-cols-5 gap-6">
+              <HiveCard className="lg:col-span-3" delay={0.2}>
+                <div className="flex items-center justify-between mb-5">
+                  <h3 className="display text-2xl">Recent events</h3>
+                  <Link href="/volunteer-hours" className="label-mono hover:text-ink">
+                    All hours
+                  </Link>
+                </div>
+                {stats.recentEvents.length === 0 ? (
+                  <p className="text-sm text-ink-mute">
+                    Your hours here are not tied to an event yet. Hours you log from an event appear in this list.
+                  </p>
+                ) : (
+                  <ul className="divide-y divide-line -my-3">
+                    {stats.recentEvents.map((event) => (
+                      <li key={event.id} className="py-3 flex items-center gap-4">
+                        <Link href={`/organizations/${orgId}/events/${event.eventId}`} className="flex-1 min-w-0 group">
+                          <p className="text-sm font-semibold truncate group-hover:underline underline-offset-2">{event.title}</p>
+                          <p className="text-xs text-ink-mute tnum">{fmtDate(event.date)}</p>
+                        </Link>
+                        <span className="display text-xl tnum shrink-0">{fmtHours(event.hours)}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </HiveCard>
+
+              <HiveCard className="lg:col-span-2" delay={0.25}>
+                <h3 className="display text-2xl mb-5">By organization</h3>
+                {stats.allOrgsStats.length === 0 ? (
+                  <p className="text-sm text-ink-mute">No hours logged in any organization yet.</p>
+                ) : (
+                  <ul className="space-y-3">
+                    {stats.allOrgsStats.map((org) => {
+                      const isCurrent = org.orgId === orgId;
+                      return (
+                        <li key={org.orgId} className={`rounded-xl border p-4 ${isCurrent ? 'border-honey bg-honey-soft' : 'border-line'}`}>
+                          <div className="flex items-start justify-between gap-3">
+                            <div className="min-w-0">
+                              <p className="font-semibold text-sm truncate">{org.orgName}</p>
+                              <p className="text-xs text-ink-mute tnum">
+                                {org.eventCount} event{org.eventCount === 1 ? '' : 's'}
+                                {isCurrent ? ' · this organization' : ''}
+                              </p>
+                            </div>
+                            <span className="display text-xl tnum shrink-0">{fmtHours(org.totalHours)}</span>
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </HiveCard>
+            </div>
+          )}
+        </>
       )}
     </div>
   );
 }
-

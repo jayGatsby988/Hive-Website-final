@@ -1,300 +1,223 @@
 'use client';
 
-import { useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { motion } from 'framer-motion';
-import {
-  Plus,
-  QrCode,
-  Download,
-  Bell,
-  Users,
-  Calendar,
-  Settings,
-  FileText,
-} from 'lucide-react';
+import { Plus, Users, Calendar, Settings, FileText, BarChart3, Clock, ArrowUpRight, Building2, Shield } from 'lucide-react';
 import DashboardLayout from '@/components/layout/DashboardLayout';
-import HiveButton from '@/components/common/HiveButton';
+import StatCard from '@/components/dashboard/StatCard';
 import HiveCard from '@/components/common/HiveCard';
-import HiveModal from '@/components/common/HiveModal';
-import HiveInput from '@/components/common/HiveInput';
+import HiveButton from '@/components/common/HiveButton';
+import { useAuth } from '@/contexts/AuthContext';
+import { useOrganization } from '@/contexts/OrganizationContext';
+import { organizationService, eventService, userService } from '@/lib/services';
+import { Event } from '@/lib/types';
 
+interface Counts {
+  members: number;
+  upcoming: number;
+  live: number;
+  hours: number;
+}
+
+/**
+ * The admin panel: a hub of the real administration tools, with live counts
+ * for the selected organization. Every action here leads to a page that works.
+ */
 export default function AdminPanel() {
-  const [isEventModalOpen, setIsEventModalOpen] = useState(false);
-  const [isQRModalOpen, setIsQRModalOpen] = useState(false);
-  const [isNotificationModalOpen, setIsNotificationModalOpen] = useState(false);
-  const [eventName, setEventName] = useState('');
-  const [eventDate, setEventDate] = useState('');
-  const [eventTime, setEventTime] = useState('');
-  const [eventLocation, setEventLocation] = useState('');
+  const router = useRouter();
+  const { user } = useAuth();
+  const { selectedOrg, organizations, isAdmin, loading: orgLoading } = useOrganization();
+  const [counts, setCounts] = useState<Counts | null>(null);
+  const [liveEvents, setLiveEvents] = useState<Event[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
-  const adminActions = [
-    {
-      icon: Plus,
-      title: 'Create Event',
-      description: 'Set up a new volunteer event',
-      color: 'from-hiveYellow/20 to-hiveYellow/5',
-      action: () => setIsEventModalOpen(true),
-    },
-    {
-      icon: QrCode,
-      title: 'QR Check-In',
-      description: 'Generate QR codes for event check-in',
-      color: 'from-blue-100 to-blue-50',
-      action: () => setIsQRModalOpen(true),
-    },
-    {
-      icon: Download,
-      title: 'Export Reports',
-      description: 'Download analytics and attendance data',
-      color: 'from-green-100 to-green-50',
-      action: () => console.log('Export reports'),
-    },
-    {
-      icon: Bell,
-      title: 'Send Notifications',
-      description: 'Notify volunteers about events',
-      color: 'from-orange-100 to-orange-50',
-      action: () => setIsNotificationModalOpen(true),
-    },
-    {
-      icon: Users,
-      title: 'Manage Volunteers',
-      description: 'View and organize volunteer profiles',
-      color: 'from-purple-100 to-purple-50',
-      action: () => console.log('Manage volunteers'),
-    },
-    {
-      icon: Calendar,
-      title: 'Event Calendar',
-      description: 'View and edit event schedules',
-      color: 'from-pink-100 to-pink-50',
-      action: () => console.log('Event calendar'),
-    },
-    {
-      icon: Settings,
-      title: 'Organization Settings',
-      description: 'Configure organization preferences',
-      color: 'from-gray-100 to-gray-50',
-      action: () => console.log('Settings'),
-    },
-    {
-      icon: FileText,
-      title: 'Generate Reports',
-      description: 'Create custom analytics reports',
-      color: 'from-teal-100 to-teal-50',
-      action: () => console.log('Generate reports'),
-    },
+  const load = useCallback(async () => {
+    if (!selectedOrg) return;
+    try {
+      setLoading(true);
+      setError(null);
+      const [members, events, hours] = await Promise.all([
+        organizationService.getMembers(selectedOrg.id),
+        eventService.getByOrganization(selectedOrg.id),
+        userService.getVolunteerHours(selectedOrg.id),
+      ]);
+      const live = events.filter((e) => e.status === 'in_progress');
+      setLiveEvents(live);
+      setCounts({
+        members: members.length,
+        upcoming: events.filter((e) => e.status === 'published').length,
+        live: live.length,
+        hours: Math.round(hours.reduce((s, h) => s + Number(h.hours || 0), 0) * 10) / 10,
+      });
+    } catch (err: any) {
+      console.error('Error loading admin panel:', err);
+      setError(err?.message || 'Could not load the organization’s numbers.');
+    } finally {
+      setLoading(false);
+    }
+  }, [selectedOrg]);
+
+  useEffect(() => {
+    if (selectedOrg && isAdmin) load();
+    else if (!orgLoading) setLoading(false);
+  }, [selectedOrg, isAdmin, orgLoading, load]);
+
+  if (loading || orgLoading) {
+    return (
+      <DashboardLayout userRole="admin" title="Admin">
+        <div className="flex items-center justify-center min-h-[40vh] text-sm text-ink-mute gap-3">
+          <span className="spinner" /> Loading your organization…
+        </div>
+      </DashboardLayout>
+    );
+  }
+
+  if (!selectedOrg) {
+    return (
+      <DashboardLayout userRole="admin" title="Admin">
+        <div className="max-w-xl">
+          <p className="label-mono">Admin</p>
+          <h2 className="display text-4xl mt-2">{organizations.length ? 'Pick an organization' : 'Set up your organization'}</h2>
+          <p className="mt-4 text-ink-soft">
+            {organizations.length
+              ? 'Choose an organization from the sidebar to manage its events, members and settings.'
+              : 'Create your organization to get a join code, then share it with your members.'}
+          </p>
+          <div className="mt-8 flex flex-wrap gap-3">
+            <Link href="/organizations/create" className="h-11 px-5 rounded-full bg-ink text-paper text-sm font-semibold inline-flex items-center gap-2 hover:bg-ink-soft">
+              <Building2 className="w-4 h-4" /> Create an organization
+            </Link>
+            <Link href="/organizations" className="h-11 px-5 rounded-full border border-line-strong text-sm font-semibold inline-flex items-center gap-2 hover:border-ink">
+              Join with a code
+            </Link>
+          </div>
+        </div>
+      </DashboardLayout>
+    );
+  }
+
+  if (!isAdmin) {
+    return (
+      <DashboardLayout userRole="user" title="Admin">
+        <div className="max-w-md">
+          <p className="label-mono">{selectedOrg.name}</p>
+          <h2 className="display text-3xl mt-2">You are a member here, not an organizer</h2>
+          <p className="mt-3 text-ink-soft">Ask an administrator of {selectedOrg.name} to make you one if you need to manage events or members.</p>
+          <Link href="/dashboard/user" className="mt-6 inline-flex h-11 px-5 rounded-full bg-ink text-paper text-sm font-semibold items-center">
+            Go to your dashboard
+          </Link>
+        </div>
+      </DashboardLayout>
+    );
+  }
+
+  const tools = [
+    { icon: Calendar, label: 'Events', note: 'Publish, start and end events', href: `/organizations/${selectedOrg.id}/events` },
+    { icon: Users, label: 'Members', note: 'Access levels, pauses, CSV export', href: `/organizations/${selectedOrg.id}/members` },
+    { icon: Clock, label: 'Volunteer hours', note: 'Hours recorded at check-out', href: `/organizations/${selectedOrg.id}/hours` },
+    { icon: BarChart3, label: 'Analytics', note: 'Attendance and hours over time', href: `/organizations/${selectedOrg.id}/analytics` },
+    { icon: FileText, label: 'Audit log', note: 'Who changed what, and when', href: `/audit-log?org=${selectedOrg.id}` },
+    { icon: Settings, label: 'Settings', note: 'Join code, details and roles', href: `/organizations/${selectedOrg.id}/settings` },
   ];
 
+  const actions = (
+    <HiveButton size="sm" variant="secondary" onClick={() => router.push(`/organizations/${selectedOrg.id}/events/create`)}>
+      <Plus className="w-4 h-4" /> New event
+    </HiveButton>
+  );
+
   return (
-    <DashboardLayout userRole="admin">
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.6 }}
-          className="mb-8"
-        >
-          <h1 className="text-4xl font-bold text-hiveGray-dark mb-2">
-            Admin Panel
-          </h1>
-          <p className="text-hiveGray text-lg">
-            Manage events, volunteers, and organization settings
-          </p>
-        </motion.div>
+    <DashboardLayout userRole="admin" title="Admin" actions={actions}>
+      <motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5 }} className="mb-10">
+        <p className="label-mono">{selectedOrg.name} · Admin</p>
+        <h2 className="display text-4xl sm:text-5xl mt-2">Run {selectedOrg.name}.</h2>
+        <p className="mt-3 text-ink-soft max-w-2xl">Everything an organizer needs, in one place. The numbers are live.</p>
+      </motion.div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
-          {adminActions.map((action, index) => (
-            <motion.div
-              key={action.title}
-              initial={{ opacity: 0, y: 20 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.6, delay: index * 0.1 }}
-            >
-              <motion.div
-                className="bg-hiveWhite rounded-xl shadow-hive-card overflow-hidden cursor-pointer hover:shadow-hive-lift transition-all duration-300 h-full"
-                whileHover={{ y: -4 }}
-                onClick={action.action}
-              >
-                <div
-                  className={`h-32 bg-gradient-to-br ${action.color} flex items-center justify-center`}
-                >
-                  <motion.div
-                    className="p-4 bg-hiveWhite rounded-2xl shadow-lg"
-                    whileHover={{ scale: 1.1, rotate: 5 }}
-                    transition={{ type: 'spring', stiffness: 300 }}
-                  >
-                    <action.icon className="w-8 h-8 text-hiveYellow" />
-                  </motion.div>
-                </div>
-                <div className="p-6">
-                  <h3 className="text-lg font-bold text-hiveGray-dark mb-2">
-                    {action.title}
-                  </h3>
-                  <p className="text-sm text-hiveGray">{action.description}</p>
-                </div>
-              </motion.div>
-            </motion.div>
-          ))}
-        </div>
+      {error && (
+        <p role="alert" className="mb-6 text-sm rounded-xl px-4 py-3 bg-red-50 border border-red-200 text-red-800">
+          {error}
+        </p>
+      )}
 
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.6, delay: 0.8 }}
-          className="mt-12"
-        >
-          <h2 className="text-2xl font-bold text-hiveGray-dark mb-6">
-            Quick Stats
-          </h2>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-            {[
-              { label: 'Active Events', value: '24', trend: '+12%' },
-              { label: 'Total Volunteers', value: '2,847', trend: '+8%' },
-              { label: 'Hours This Month', value: '1,234', trend: '+15%' },
-            ].map((stat, index) => (
-              <HiveCard key={stat.label} delay={0.9 + index * 0.1}>
-                <div className="flex items-center justify-between">
-                  <div>
-                    <p className="text-hiveGray text-sm mb-1">{stat.label}</p>
-                    <p className="text-3xl font-bold text-hiveGray-dark">
-                      {stat.value}
-                    </p>
-                  </div>
-                  <div className="text-green-600 font-semibold text-sm">
-                    {stat.trend}
-                  </div>
-                </div>
-              </HiveCard>
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
+        <StatCard title="Members" value={counts?.members ?? 0} icon={Users} note={`in ${selectedOrg.name}`} />
+        <StatCard title="Upcoming events" value={counts?.upcoming ?? 0} icon={Calendar} note="published, not started" delay={0.05} />
+        <StatCard title="Live now" value={counts?.live ?? 0} icon={Shield} note={counts?.live ? 'check-ins are open' : 'no event running'} delay={0.1} />
+        <StatCard title="Volunteer hours" value={counts?.hours ?? 0} icon={Clock} note="recorded so far" delay={0.15} />
+      </div>
+
+      <div className="grid lg:grid-cols-5 gap-6">
+        <HiveCard className="lg:col-span-3" delay={0.2}>
+          <h3 className="display text-2xl mb-5">Tools</h3>
+          <ul className="divide-y divide-line -my-2">
+            {tools.map((t) => (
+              <li key={t.href}>
+                <Link href={t.href} className="group flex items-center gap-4 py-3">
+                  <span className="w-9 h-9 rounded-full bg-paper-2 inline-flex items-center justify-center">
+                    <t.icon className="w-4 h-4" />
+                  </span>
+                  <span className="flex-1">
+                    <span className="block text-sm font-semibold">{t.label}</span>
+                    <span className="block text-xs text-ink-mute">{t.note}</span>
+                  </span>
+                  <ArrowUpRight className="w-4 h-4 text-ink-mute group-hover:text-ink transition-colors" />
+                </Link>
+              </li>
             ))}
-          </div>
-        </motion.div>
+          </ul>
+        </HiveCard>
 
-      <HiveModal
-        isOpen={isEventModalOpen}
-        onClose={() => setIsEventModalOpen(false)}
-        title="Create New Event"
-        size="lg"
-      >
-        <div className="space-y-4">
-          <HiveInput
-            label="Event Name"
-            placeholder="Enter event name"
-            value={eventName}
-            onChange={(e) => setEventName(e.target.value)}
-          />
-          <div className="grid grid-cols-2 gap-4">
-            <HiveInput
-              label="Date"
-              type="date"
-              value={eventDate}
-              onChange={(e) => setEventDate(e.target.value)}
-            />
-            <HiveInput
-              label="Time"
-              type="time"
-              value={eventTime}
-              onChange={(e) => setEventTime(e.target.value)}
-            />
+        <HiveCard className="lg:col-span-2" delay={0.25}>
+          <div className="flex items-center justify-between mb-5">
+            <h3 className="display text-2xl">Live events</h3>
+            <Link href={`/organizations/${selectedOrg.id}/events`} className="label-mono hover:text-ink">
+              All events
+            </Link>
           </div>
-          <HiveInput
-            label="Location"
-            placeholder="Enter location"
-            value={eventLocation}
-            onChange={(e) => setEventLocation(e.target.value)}
-          />
-          <div className="flex gap-2 pt-4">
-            <HiveButton
-              className="flex-1"
-              onClick={() => {
-                console.log('Creating event:', {
-                  eventName,
-                  eventDate,
-                  eventTime,
-                  eventLocation,
-                });
-                setIsEventModalOpen(false);
-              }}
-            >
-              Create Event
-            </HiveButton>
-            <HiveButton
-              variant="outline"
-              onClick={() => setIsEventModalOpen(false)}
-            >
-              Cancel
-            </HiveButton>
-          </div>
-        </div>
-      </HiveModal>
+          {liveEvents.length === 0 ? (
+            <div>
+              <p className="text-sm text-ink-soft">Nothing is running right now. Start an upcoming event from its page when volunteers arrive, and check-ins open.</p>
+              {(counts?.upcoming ?? 0) === 0 && (
+                <HiveButton size="sm" className="mt-5" onClick={() => router.push(`/organizations/${selectedOrg.id}/events/create`)}>
+                  <Plus className="w-4 h-4" /> Create an event
+                </HiveButton>
+              )}
+            </div>
+          ) : (
+            <ul className="divide-y divide-line -my-3">
+              {liveEvents.map((e) => (
+                <li key={e.id}>
+                  <Link href={`/organizations/${selectedOrg.id}/events/${e.id}`} className="group flex items-center gap-3 py-3">
+                    <span className="w-2 h-2 rounded-full bg-honey shrink-0" />
+                    <span className="flex-1 min-w-0">
+                      <span className="block text-sm font-semibold truncate">{e.title}</span>
+                      <span className="block text-xs text-ink-mute tnum">
+                        {e.signup_count || 0}
+                        {e.max_attendees ? ` / ${e.max_attendees}` : ''} signed up
+                      </span>
+                    </span>
+                    <ArrowUpRight className="w-4 h-4 text-ink-mute group-hover:text-ink transition-colors" />
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+        </HiveCard>
+      </div>
 
-      <HiveModal
-        isOpen={isQRModalOpen}
-        onClose={() => setIsQRModalOpen(false)}
-        title="QR Code Check-In"
-        size="md"
-      >
-        <div className="text-center space-y-6">
-          <motion.div
-            className="w-64 h-64 bg-hiveYellow/10 rounded-2xl mx-auto flex items-center justify-center"
-            initial={{ scale: 0 }}
-            animate={{ scale: 1 }}
-            transition={{ type: 'spring', stiffness: 200 }}
-          >
-            <QrCode className="w-48 h-48 text-hiveYellow" />
-          </motion.div>
-          <p className="text-hiveGray">
-            Scan this QR code to check in volunteers at your event
-          </p>
-          <div className="flex gap-2">
-            <HiveButton className="flex-1">
-              <Download className="w-4 h-4 mr-2" />
-              Download QR Code
-            </HiveButton>
-            <HiveButton variant="outline" onClick={() => setIsQRModalOpen(false)}>
-              Close
-            </HiveButton>
-          </div>
-        </div>
-      </HiveModal>
-
-      <HiveModal
-        isOpen={isNotificationModalOpen}
-        onClose={() => setIsNotificationModalOpen(false)}
-        title="Send Notification"
-        size="md"
-      >
-        <div className="space-y-4">
-          <HiveInput label="Subject" placeholder="Enter notification subject" />
-          <div>
-            <label className="block text-sm font-medium text-hiveGray-dark mb-2">
-              Message
-            </label>
-            <textarea
-              className="w-full px-4 py-3 rounded-lg border-2 border-hiveGray-light focus:border-hiveYellow focus:ring-2 focus:ring-hiveYellow focus:ring-opacity-30 focus:outline-none transition-all"
-              rows={4}
-              placeholder="Enter your message"
-            />
-          </div>
-          <div className="flex gap-2 pt-4">
-            <HiveButton
-              className="flex-1"
-              onClick={() => {
-                console.log('Sending notification');
-                setIsNotificationModalOpen(false);
-              }}
-            >
-              <Bell className="w-4 h-4 mr-2" />
-              Send Notification
-            </HiveButton>
-            <HiveButton
-              variant="outline"
-              onClick={() => setIsNotificationModalOpen(false)}
-            >
-              Cancel
-            </HiveButton>
-          </div>
-        </div>
-      </HiveModal>
+      {user?.role === 'super_admin' && (
+        <p className="mt-8 text-sm text-ink-mute">
+          You are a super admin.{' '}
+          <Link href="/super-admin" className="text-ink border-b border-ink/30 hover:border-ink">
+            Manage administrators and organizations
+          </Link>
+          .
+        </p>
+      )}
     </DashboardLayout>
   );
 }

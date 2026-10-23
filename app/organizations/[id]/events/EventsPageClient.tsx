@@ -1,33 +1,19 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import { motion } from 'framer-motion';
-import {
-  Calendar,
-  Clock,
-  MapPin,
-  Users,
-  Plus,
-  Search,
-  Filter,
-  UserPlus,
-  X,
-  Eye,
-  Play,
-  StopCircle,
-} from 'lucide-react';
+import { Calendar, Clock, MapPin, Users, Plus, Search, UserPlus, Play, StopCircle, ArrowUpRight, Check } from 'lucide-react';
+import Image from 'next/image';
+import { useRouter } from 'next/navigation';
 import { useOrganization } from '@/contexts/OrganizationContext';
 import { useAuth } from '@/contexts/AuthContext';
 import { eventService } from '@/lib/services';
 import { supabase } from '@/lib/supabase';
-import { Event as SupabaseEvent } from '@/lib/types';
-import HiveCard from '@/components/common/HiveCard';
 import HiveButton from '@/components/common/HiveButton';
 import HiveInput from '@/components/common/HiveInput';
 import HiveModal from '@/components/common/HiveModal';
-import Link from 'next/link';
-import Image from 'next/image';
-import { useRouter } from 'next/navigation';
+
+type EventStatus = 'upcoming' | 'ongoing' | 'completed' | 'cancelled' | 'draft';
 
 interface Event {
   id: string;
@@ -38,75 +24,117 @@ interface Event {
   description: string;
   attendees: number;
   maxAttendees: number;
-  status: 'upcoming' | 'ongoing' | 'completed';
-  hours?: number;
+  status: EventStatus;
+}
+
+interface Attendee {
+  id: string;
+  user_id: string;
+  status?: string;
+  created_at?: string;
+  joined_at?: string;
+  user?: { id: string; name?: string; email?: string; avatar_url?: string };
+}
+
+type Notice = { kind: 'ok' | 'error'; text: string } | null;
+
+const FILTERS: Array<{ id: 'all' | EventStatus; label: string }> = [
+  { id: 'all', label: 'All' },
+  { id: 'upcoming', label: 'Upcoming' },
+  { id: 'ongoing', label: 'Live' },
+  { id: 'completed', label: 'Completed' },
+];
+
+const chip: Record<EventStatus, string> = {
+  upcoming: 'bg-paper-2 text-ink-soft',
+  ongoing: 'bg-honey text-ink',
+  completed: 'bg-ink text-paper',
+  cancelled: 'border border-line text-ink-mute',
+  draft: 'border border-line text-ink-mute',
+};
+
+const chipLabel: Record<EventStatus, string> = {
+  upcoming: 'Upcoming',
+  ongoing: 'Live',
+  completed: 'Completed',
+  cancelled: 'Cancelled',
+  draft: 'Draft',
+};
+
+function toStatus(status: string): EventStatus {
+  switch (status) {
+    case 'completed':
+      return 'completed';
+    case 'in_progress':
+      return 'ongoing';
+    case 'cancelled':
+      return 'cancelled';
+    case 'draft':
+      return 'draft';
+    default:
+      return 'upcoming';
+  }
+}
+
+function fmtDate(d: string) {
+  const dt = new Date(d.length <= 10 ? d + 'T00:00:00' : d);
+  return isNaN(dt.getTime()) ? d : dt.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+}
+
+function fmtTime(t?: string) {
+  if (!t) return '';
+  const [h, m] = t.split(':').map(Number);
+  if (isNaN(h)) return t;
+  const d = new Date();
+  d.setHours(h, m || 0);
+  return d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
 }
 
 export default function EventsPageClient() {
   const { selectedOrg, isAdmin } = useOrganization();
   const { user } = useAuth();
   const router = useRouter();
+
   const [searchQuery, setSearchQuery] = useState('');
-  const [filterStatus, setFilterStatus] = useState<'all' | 'upcoming' | 'completed'>('all');
-  const [selectedEvent, setSelectedEvent] = useState<string | null>(null);
-  const [isAttendeeModalOpen, setIsAttendeeModalOpen] = useState(false);
+  const [filterStatus, setFilterStatus] = useState<'all' | EventStatus>('all');
   const [events, setEvents] = useState<Event[]>([]);
-  const [attendees, setAttendees] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [notice, setNotice] = useState<Notice>(null);
   const [userJoinedEvents, setUserJoinedEvents] = useState<Set<string>>(new Set());
   const [signingUp, setSigningUp] = useState<string | null>(null);
   const [updatingEventId, setUpdatingEventId] = useState<string | null>(null);
 
+  const [selectedEvent, setSelectedEvent] = useState<string | null>(null);
+  const [attendees, setAttendees] = useState<Attendee[]>([]);
+  const [attendeesLoading, setAttendeesLoading] = useState(false);
+  const [attendeeQuery, setAttendeeQuery] = useState('');
+
   const loadEvents = useCallback(async () => {
     if (!selectedOrg) return;
-
     try {
       setLoading(true);
-      console.log('[EventsPage] Loading events for org:', selectedOrg.id);
-      console.log('[EventsPage] Current user:', user?.id);
-      
       const supabaseEvents = await eventService.getByOrganization(selectedOrg.id);
-      console.log('[EventsPage] ✅ Loaded events from Supabase:', supabaseEvents);
-      console.log('[EventsPage] Event count:', supabaseEvents.length);
-      
-      // Log role filtering info
-      supabaseEvents.forEach(event => {
-        console.log(`[EventsPage] Event "${event.title}":`, {
-          allowed_roles: event.allowed_roles || 'none (everyone can see)',
-          status: event.status
-        });
-      });
-      const convertedEvents: Event[] = supabaseEvents.map(event => {
-        console.log(`[EventsPage] Event ${event.title}: signup_count=${event.signup_count}, max_attendees=${event.max_attendees}`);
-        return {
+      setEvents(
+        supabaseEvents.map((event) => ({
           id: event.id,
           title: event.title,
           date: event.date,
-          time: `${event.time}${event.end_time ? ` - ${event.end_time}` : ''}`,
+          time: `${fmtTime(event.time)}${event.end_time ? ` – ${fmtTime(event.end_time)}` : ''}`,
           location: event.location || '',
           description: event.description,
           attendees: event.signup_count || 0,
           maxAttendees: event.max_attendees || 0,
-          status: event.status === 'completed' ? 'completed' : 
-                  event.status === 'in_progress' ? 'ongoing' : 'upcoming',
-          hours: 0,
-        };
-      });
-      setEvents(convertedEvents);
+          status: toStatus(event.status),
+        }))
+      );
 
-      // Load which events user has joined
       if (user) {
-        const { data: userAttendances } = await supabase
-          .from('event_attendees')
-          .select('event_id')
-          .eq('user_id', user.id);
-        
-        if (userAttendances) {
-          setUserJoinedEvents(new Set(userAttendances.map((a: any) => a.event_id)));
-        }
+        const { data: userAttendances } = await supabase.from('event_attendees').select('event_id').eq('user_id', user.id);
+        if (userAttendances) setUserJoinedEvents(new Set(userAttendances.map((a: any) => a.event_id)));
       }
-    } catch (error) {
+    } catch (error: any) {
       console.error('Error loading events:', error);
+      setNotice({ kind: 'error', text: error?.message || 'Could not load events. Try again in a moment.' });
     } finally {
       setLoading(false);
     }
@@ -119,7 +147,6 @@ export default function EventsPageClient() {
   // Realtime updates for event changes
   useEffect(() => {
     if (!selectedOrg) return;
-
     const channel = supabase
       .channel(`events-${selectedOrg.id}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'events', filter: `organization_id=eq.${selectedOrg.id}` }, () => {
@@ -139,103 +166,66 @@ export default function EventsPageClient() {
     };
   }, [selectedOrg, loadEvents]);
 
-  const loadAttendees = async (eventId: string) => {
+  const loadAttendees = async (eventId: string): Promise<Attendee[]> => {
+    const { data: attendeesData, error: attendeesError } = await supabase.from('event_attendees').select('*').eq('event_id', eventId);
+    if (attendeesError) throw attendeesError;
+    if (!attendeesData || attendeesData.length === 0) return [];
+
+    const userIds = attendeesData.map((a: any) => a.user_id);
+    const { data: usersData, error: usersError } = await supabase.from('users').select('id, name, email, avatar_url').in('id', userIds);
+    if (usersError) throw usersError;
+
+    return attendeesData.map((attendee: any) => ({
+      ...attendee,
+      user: usersData?.find((u: any) => u.id === attendee.user_id),
+    }));
+  };
+
+  const handleViewAttendees = async (eventId: string) => {
+    setSelectedEvent(eventId);
+    setAttendees([]);
+    setAttendeeQuery('');
+    setAttendeesLoading(true);
     try {
-      console.log('Loading attendees for event:', eventId);
-      
-      // First, get the attendee records
-      const { data: attendeesData, error: attendeesError } = await supabase
-        .from('event_attendees')
-        .select('*')
-        .eq('event_id', eventId);
-      
-      console.log('Attendees data:', attendeesData);
-      console.log('Attendees error:', attendeesError);
-      
-      if (attendeesError) {
-        console.error('Error fetching attendees:', attendeesError);
-        throw attendeesError;
-      }
-      
-      if (!attendeesData || attendeesData.length === 0) {
-        console.log('No attendees found');
-        return [];
-      }
-      
-      // Get user IDs
-      const userIds = attendeesData.map((a: any) => a.user_id);
-      console.log('User IDs:', userIds);
-      
-      // Fetch user details
-      const { data: usersData, error: usersError } = await supabase
-        .from('users')
-        .select('id, name, email, avatar_url')
-        .in('id', userIds);
-      
-      console.log('Users data:', usersData);
-      console.log('Users error:', usersError);
-      
-      if (usersError) {
-        console.error('Error fetching users:', usersError);
-        throw usersError;
-      }
-      
-      // Combine data
-      const combined = attendeesData.map((attendee: any) => ({
-        ...attendee,
-        user: usersData?.find((u: any) => u.id === attendee.user_id)
-      }));
-      
-      console.log('Combined data:', combined);
-      return combined;
+      setAttendees(await loadAttendees(eventId));
     } catch (error) {
       console.error('Error loading attendees:', error);
-      return [];
+      setAttendees([]);
+    } finally {
+      setAttendeesLoading(false);
     }
   };
 
   const handleRegisterForEvent = async (eventId: string) => {
     if (!user) {
-      alert('Please log in to register for events');
+      setNotice({ kind: 'error', text: 'Sign in to register for events.' });
       return;
     }
-
     try {
       setSigningUp(eventId);
+      setNotice(null);
       await eventService.joinEvent(eventId, user.id);
-      
-      // Add to joined events set
-      setUserJoinedEvents(prev => new Set(prev).add(eventId));
-      
-      // Refresh events to update attendee count
+      setUserJoinedEvents((prev) => new Set(prev).add(eventId));
       await loadEvents();
-      
-      alert('Successfully registered for event!');
+      setNotice({ kind: 'ok', text: 'You are signed up. The event is now on your dashboard.' });
     } catch (error: any) {
       console.error('Error registering for event:', error);
-      alert(error.message || 'Failed to register for event');
+      setNotice({ kind: 'error', text: error?.message || 'Could not register for this event.' });
     } finally {
       setSigningUp(null);
     }
-  };
-
-  const handleViewAttendees = async (eventId: string) => {
-    console.log('handleViewAttendees called for event:', eventId);
-    setSelectedEvent(eventId);
-    setIsAttendeeModalOpen(true);
-    const attendeesData = await loadAttendees(eventId);
-    console.log('Setting attendees state:', attendeesData);
-    setAttendees(attendeesData);
   };
 
   const handleStartEvent = async (eventId: string) => {
     if (!user || !selectedOrg || !isAdmin) return;
     try {
       setUpdatingEventId(eventId);
+      setNotice(null);
       await eventService.startEvent(eventId);
       await loadEvents();
-    } catch (error) {
+    } catch (error: any) {
       console.error('Error starting event:', error);
+      setNotice({ kind: 'error', text: error?.message || 'Could not start the event.' });
     } finally {
       setUpdatingEventId(null);
     }
@@ -245,408 +235,292 @@ export default function EventsPageClient() {
     if (!user || !selectedOrg || !isAdmin) return;
     try {
       setUpdatingEventId(eventId);
+      setNotice(null);
       await eventService.endEvent(eventId);
       await loadEvents();
-    } catch (error) {
+    } catch (error: any) {
       console.error('Error ending event:', error);
+      setNotice({ kind: 'error', text: error?.message || 'Could not end the event.' });
     } finally {
       setUpdatingEventId(null);
     }
   };
 
-  const filteredEvents = events.filter((event) => {
-    const matchesSearch = event.title.toLowerCase().includes(searchQuery.toLowerCase());
-    const matchesStatus = filterStatus === 'all' || event.status === filterStatus;
-    return matchesSearch && matchesStatus;
-  });
+  const filteredEvents = useMemo(
+    () =>
+      events.filter((event) => {
+        const matchesSearch = event.title.toLowerCase().includes(searchQuery.toLowerCase());
+        const matchesStatus = filterStatus === 'all' || event.status === filterStatus;
+        return matchesSearch && matchesStatus;
+      }),
+    [events, searchQuery, filterStatus]
+  );
 
-  const getStatusColor = (status: string) => {
-    switch (status) {
-      case 'upcoming':
-        return 'bg-blue-100 text-blue-700';
-      case 'ongoing':
-        return 'bg-green-100 text-green-700';
-      case 'completed':
-        return 'bg-hiveGray-light text-hiveGray';
-      default:
-        return 'bg-hiveGray-light text-hiveGray';
-    }
-  };
+  const filteredAttendees = useMemo(() => {
+    const q = attendeeQuery.trim().toLowerCase();
+    if (!q) return attendees;
+    return attendees.filter((a) => a.user?.name?.toLowerCase().includes(q) || a.user?.email?.toLowerCase().includes(q));
+  }, [attendees, attendeeQuery]);
+
+  const modalEvent = selectedEvent ? events.find((e) => e.id === selectedEvent) : null;
+  const goToEvent = (eventId: string) => router.push(`/organizations/${selectedOrg?.id}/events/${eventId}`);
 
   if (loading) {
     return (
-      <div className="max-w-7xl mx-auto">
-        <div className="flex items-center justify-center min-h-96">
-          <div className="text-center">
-            <div className="w-16 h-16 border-4 border-hiveYellow border-t-transparent rounded-full animate-spin mx-auto mb-4"></div>
-            <p className="text-hiveGray">Loading events...</p>
-          </div>
-        </div>
+      <div className="flex items-center justify-center min-h-[40vh] text-sm text-ink-mute gap-3">
+        <span className="spinner" /> Loading events…
       </div>
     );
   }
 
   return (
-    <div className="max-w-7xl mx-auto">
+    <div className="space-y-8">
       <motion.div
-        initial={{ opacity: 0, y: 20 }}
+        initial={{ opacity: 0, y: 12 }}
         animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.6 }}
+        transition={{ duration: 0.5 }}
+        className="flex flex-col sm:flex-row sm:items-end justify-between gap-4"
       >
-        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 mb-6">
-          <div>
-            <h1 className="text-3xl font-bold text-hiveGray-dark mb-2">Events</h1>
-            <p className="text-hiveGray">Manage and track organization events</p>
-          </div>
-          {isAdmin && selectedOrg && (
-            <motion.div
-              initial={{ opacity: 0, scale: 0.8 }}
-              animate={{ opacity: 1, scale: 1 }}
-              transition={{ delay: 0.3, type: "spring", stiffness: 200 }}
-            >
-              <Link href={`/organizations/${selectedOrg.id}/events/create`}>
-                <motion.div
-                  className="relative group cursor-pointer"
-                  whileHover={{ scale: 1.05 }}
-                  whileTap={{ scale: 0.95 }}
-                >
-                  <div className="flex items-center gap-3 px-6 py-3 bg-gradient-to-r from-blue-500 via-purple-500 to-pink-500 text-white rounded-xl shadow-lg hover:shadow-2xl transition-all duration-300">
-                    <div className="relative">
-                      <Plus className="w-5 h-5" />
-                      <div className="absolute inset-0 bg-white rounded-full opacity-0 group-hover:opacity-20 animate-ping"></div>
-                    </div>
-                    <span className="font-bold text-sm">Create Event</span>
-                    <div className="w-2 h-2 bg-white rounded-full animate-pulse"></div>
-                  </div>
-                  <div className="absolute inset-0 bg-gradient-to-r from-blue-500 via-purple-500 to-pink-500 rounded-xl blur-lg opacity-0 group-hover:opacity-30 transition-opacity duration-300 -z-10"></div>
-                </motion.div>
-              </Link>
-            </motion.div>
-          )}
+        <div>
+          <p className="label-mono">{selectedOrg?.name} · Events</p>
+          <h2 className="display text-3xl sm:text-4xl mt-2">Events</h2>
+          <p className="mt-2 text-ink-soft">
+            {events.length === 0 ? 'Nothing scheduled yet.' : `${events.length} event${events.length === 1 ? '' : 's'}, from upcoming to completed.`}
+          </p>
         </div>
-
-        <HiveCard className="mb-6">
-          <div className="flex flex-col md:flex-row gap-4">
-            <div className="flex-1 relative">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-hiveGray w-5 h-5 pointer-events-none" />
-              <HiveInput
-                type="text"
-                placeholder="Search events..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="pl-12"
-              />
-            </div>
-            <div className="flex items-center gap-2">
-              <Filter className="w-5 h-5 text-hiveGray" />
-              <div className="flex gap-2">
-                {['all', 'upcoming', 'completed'].map((status) => (
-                  <button
-                    key={status}
-                    onClick={() => setFilterStatus(status as typeof filterStatus)}
-                    className={`px-4 py-2 rounded-lg font-medium capitalize transition-all ${
-                      filterStatus === status
-                        ? 'bg-hiveYellow text-hiveGray-dark'
-                        : 'bg-hiveGray-light text-hiveGray hover:bg-hiveGray-light/80'
-                    }`}
-                  >
-                    {status}
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
-        </HiveCard>
-
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-          {filteredEvents.map((event, index) => (
-            <motion.div
-              key={event.id}
-              initial={{ opacity: 0, y: 20 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.6, delay: index * 0.1 }}
-            >
-              <HiveCard 
-                className="h-full hover:shadow-hive-hover transition-shadow"
-                onClick={() => router.push(`/organizations/${selectedOrg?.id}/events/${event.id}`)}
-              >
-                <div className="flex items-start justify-between mb-4">
-                  <h3 className="text-xl font-bold text-hiveGray-dark flex-1">
-                    {event.title}
-                  </h3>
-                  <span className={`px-3 py-1 rounded-full text-xs font-semibold capitalize ${getStatusColor(event.status)}`}>
-                    {event.status}
-                  </span>
-                </div>
-
-                <p className="text-hiveGray mb-4">{event.description}</p>
-
-                <div className="space-y-2 mb-4">
-                  <div className="flex items-center gap-2 text-hiveGray">
-                    <Calendar className="w-4 h-4 text-hiveYellow" />
-                    <span className="text-sm">{event.date}</span>
-                  </div>
-                  <div className="flex items-center gap-2 text-hiveGray">
-                    <Clock className="w-4 h-4 text-hiveYellow" />
-                    <span className="text-sm">{event.time}</span>
-                    {event.hours && (
-                      <span className="text-sm text-hiveGray">({event.hours} hours)</span>
-                    )}
-                  </div>
-                  <div className="flex items-center gap-2 text-hiveGray">
-                    <MapPin className="w-4 h-4 text-hiveYellow" />
-                    <span className="text-sm">{event.location}</span>
-                  </div>
-                </div>
-
-                <div className="mb-4">
-                  <div className="flex items-center justify-between mb-2">
-                    <div className="flex items-center gap-2 text-hiveGray">
-                      <Users className="w-4 h-4 text-hiveYellow" />
-                      <span className="text-sm font-medium">
-                        {event.attendees} / {event.maxAttendees} registered
-                      </span>
-                    </div>
-                    <span className="text-sm text-hiveGray">
-                      {event.maxAttendees > 0 ? Math.round((event.attendees / event.maxAttendees) * 100) : 0}%
-                    </span>
-                  </div>
-                  <div className="w-full bg-hiveGray-light rounded-full h-2">
-                    <div
-                      className="bg-hiveYellow h-2 rounded-full transition-all"
-                      style={{
-                        width: `${event.maxAttendees > 0 ? (event.attendees / event.maxAttendees) * 100 : 0}%`,
-                      }}
-                    />
-                  </div>
-                </div>
-
-                <div className="flex gap-2">
-                  <HiveButton
-                    variant="outline"
-                    size="sm"
-                    className="flex-1"
-                    onClick={(e) => { e.stopPropagation(); handleViewAttendees(event.id); }}
-                  >
-                    <Users className="w-4 h-4 mr-2" />
-                    View Attendees
-                  </HiveButton>
-                  <Link href={`/organizations/${selectedOrg?.id}/events/${event.id}`}>
-                    <HiveButton
-                      variant="ghost"
-                      size="sm"
-                      className="flex-1"
-                      onClick={(e) => { e.stopPropagation(); }}
-                    >
-                      <Eye className="w-4 h-4 mr-2" />
-                      Event Details
-                    </HiveButton>
-                  </Link>
-                  {isAdmin && event.status === 'upcoming' && (
-                    <HiveButton
-                      size="sm"
-                      className="flex-1"
-                      onClick={(e) => { e.stopPropagation(); handleStartEvent(event.id); }}
-                      disabled={updatingEventId === event.id}
-                    >
-                      <Play className="w-4 h-4 mr-2" />
-                      {updatingEventId === event.id ? 'Starting...' : 'Start Event'}
-                    </HiveButton>
-                  )}
-                  {event.status === 'upcoming' && (
-                    userJoinedEvents.has(event.id) ? (
-                      <HiveButton 
-                        variant="secondary"
-                        size="sm" 
-                        className="flex-1"
-                        disabled
-                        onClick={(e) => { e.stopPropagation(); }}
-                      >
-                        <Users className="w-4 h-4 mr-2" />
-                        Joined
-                      </HiveButton>
-                    ) : event.attendees >= event.maxAttendees ? (
-                      <HiveButton 
-                        variant="secondary"
-                        size="sm" 
-                        className="flex-1 !bg-red-100 !text-red-700"
-                        disabled
-                        onClick={(e) => { e.stopPropagation(); }}
-                      >
-                        Event Full
-                      </HiveButton>
-                    ) : (
-                      <HiveButton 
-                        size="sm" 
-                        className="flex-1"
-                        onClick={(e) => { e.stopPropagation(); handleRegisterForEvent(event.id); }}
-                        disabled={signingUp === event.id}
-                      >
-                        <UserPlus className="w-4 h-4 mr-2" />
-                        {signingUp === event.id ? 'Signing Up...' : 'Sign Up'}
-                      </HiveButton>
-                    )
-                  )}
-                  {event.status === 'ongoing' && (
-                    isAdmin ? (
-                      <HiveButton 
-                        variant="secondary"
-                        size="sm" 
-                        className="flex-1"
-                        onClick={(e) => { e.stopPropagation(); handleEndEvent(event.id); }}
-                        disabled={updatingEventId === event.id}
-                      >
-                        <StopCircle className="w-4 h-4 mr-2" />
-                        {updatingEventId === event.id ? 'Ending...' : 'End Event'}
-                      </HiveButton>
-                    ) : (
-                      <HiveButton 
-                        variant="secondary"
-                        size="sm" 
-                        className="flex-1"
-                        disabled
-                        onClick={(e) => { e.stopPropagation(); }}
-                      >
-                        Event Started
-                      </HiveButton>
-                    )
-                  )}
-                </div>
-              </HiveCard>
-            </motion.div>
-          ))}
-        </div>
-
-        {filteredEvents.length === 0 && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            className="text-center py-16"
-          >
-            <Calendar className="w-16 h-16 text-hiveGray mx-auto mb-4" />
-            <h3 className="text-xl font-semibold text-hiveGray-dark mb-2">
-              No events found
-            </h3>
-            <p className="text-hiveGray mb-4">
-              {searchQuery || filterStatus !== 'all' 
-                ? 'Try adjusting your search or filter criteria'
-                : 'No events have been created yet'
-              }
-            </p>
-            {isAdmin && selectedOrg && (
-              <Link href={`/organizations/${selectedOrg.id}/events/create`}>
-                <HiveButton>
-                  <Plus className="w-5 h-5 mr-2" />
-                  Create First Event
-                </HiveButton>
-              </Link>
-            )}
-          </motion.div>
+        {isAdmin && selectedOrg && (
+          <HiveButton variant="secondary" onClick={() => router.push(`/organizations/${selectedOrg.id}/events/create`)}>
+            <Plus className="w-4 h-4" /> New event
+          </HiveButton>
         )}
       </motion.div>
 
-      <HiveModal
-        isOpen={isAttendeeModalOpen}
-        onClose={() => {
-          setIsAttendeeModalOpen(false);
-          setSelectedEvent(null);
-        }}
-        title="Event Attendees"
-        size="lg"
-      >
-        {selectedEvent && (
-          <div>
-            <div className="mb-6">
-              <h3 className="font-bold text-lg text-hiveGray-dark mb-1">
-                {events.find(e => e.id === selectedEvent)?.title}
-              </h3>
-              <p className="text-sm text-hiveGray">
-                {attendees.length} registered attendees
-              </p>
-            </div>
+      {notice && (
+        <p
+          role={notice.kind === 'error' ? 'alert' : 'status'}
+          className={`text-sm rounded-xl px-4 py-3 border ${
+            notice.kind === 'ok' ? 'bg-honey-soft border-honey/40 text-ink' : 'bg-red-50 border-red-200 text-red-800'
+          }`}
+        >
+          {notice.text}
+        </p>
+      )}
 
-            <div className="mb-4">
-              <HiveInput
-                type="text"
-                placeholder="Search attendees..."
-                className="w-full"
-              />
-            </div>
+      <div className="flex flex-col md:flex-row md:items-center gap-3">
+        <div className="relative flex-1">
+          <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-ink-mute pointer-events-none" />
+          <HiveInput type="search" placeholder="Search events" value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} className="pl-11" aria-label="Search events" />
+        </div>
+        <div className="flex gap-1 p-1 rounded-full border border-line bg-white overflow-x-auto no-scrollbar" role="tablist" aria-label="Filter by status">
+          {FILTERS.map((f) => (
+            <button
+              key={f.id}
+              role="tab"
+              aria-selected={filterStatus === f.id}
+              onClick={() => setFilterStatus(f.id)}
+              className={`h-9 px-4 rounded-full text-sm font-semibold whitespace-nowrap transition-colors ${
+                filterStatus === f.id ? 'bg-ink text-paper' : 'text-ink-soft hover:text-ink hover:bg-paper-2'
+              }`}
+            >
+              {f.label}
+            </button>
+          ))}
+        </div>
+      </div>
 
-            <div className="space-y-2 max-h-96 overflow-y-auto">
-              {attendees.length === 0 ? (
-                <div className="text-center py-8 text-hiveGray">
-                  <Users className="w-12 h-12 mx-auto mb-2 opacity-50" />
-                  <p>No attendees yet</p>
+      {filteredEvents.length === 0 ? (
+        <div className="surface p-8 sm:p-12 text-center">
+          <span className="w-12 h-12 rounded-full bg-paper-2 inline-flex items-center justify-center mb-5">
+            <Calendar className="w-5 h-5 text-ink-soft" />
+          </span>
+          <h3 className="display text-2xl">{events.length === 0 ? 'No events yet' : 'No events match'}</h3>
+          <p className="mt-2 text-ink-soft max-w-md mx-auto">
+            {events.length === 0
+              ? isAdmin
+                ? 'Create the first event and members will see it here and on their dashboard.'
+                : 'Your organizers have not scheduled anything yet. Check back soon.'
+              : 'Try a different search or clear the status filter.'}
+          </p>
+          <div className="mt-6 flex justify-center gap-3">
+            {events.length === 0 && isAdmin && selectedOrg ? (
+              <HiveButton onClick={() => router.push(`/organizations/${selectedOrg.id}/events/create`)}>
+                <Plus className="w-4 h-4" /> Create an event
+              </HiveButton>
+            ) : events.length > 0 ? (
+              <HiveButton
+                variant="outline"
+                onClick={() => {
+                  setSearchQuery('');
+                  setFilterStatus('all');
+                }}
+              >
+                Clear filters
+              </HiveButton>
+            ) : null}
+          </div>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-6">
+          {filteredEvents.map((event, index) => {
+            const fill = event.maxAttendees > 0 ? Math.min(100, Math.round((event.attendees / event.maxAttendees) * 100)) : 0;
+            const busy = updatingEventId === event.id;
+            const joined = userJoinedEvents.has(event.id);
+            const full = event.maxAttendees > 0 && event.attendees >= event.maxAttendees;
+
+            return (
+              <motion.article
+                key={event.id}
+                initial={{ opacity: 0, y: 12 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.45, ease: [0.2, 0.7, 0.2, 1], delay: Math.min(index, 6) * 0.05 }}
+                className="surface p-5 sm:p-6 shadow-hive-card flex flex-col"
+              >
+                <div className="flex items-start justify-between gap-4 mb-3">
+                  <button onClick={() => goToEvent(event.id)} className="text-left group">
+                    <h3 className="display text-2xl leading-tight group-hover:underline decoration-ink/30 underline-offset-4">{event.title}</h3>
+                  </button>
+                  <span className={`shrink-0 px-2.5 py-1 rounded-full text-2xs font-semibold uppercase tracking-wider ${chip[event.status]}`}>
+                    {chipLabel[event.status]}
+                  </span>
                 </div>
-              ) : (
-                attendees.map((attendee: any, index) => (
-                <motion.div
-                  key={attendee.id}
-                  initial={{ opacity: 0, x: -10 }}
-                  animate={{ opacity: 1, x: 0 }}
-                  transition={{ delay: index * 0.05 }}
-                  className="flex items-center justify-between p-3 rounded-lg border-2 border-hiveGray-light hover:border-hiveYellow transition-all"
-                >
-                  <div className="flex items-center gap-3">
-                    <div className="w-10 h-10 bg-hiveYellow rounded-lg flex items-center justify-center">
-                      {attendee.user?.avatar_url ? (
-                        <Image
-                          src={attendee.user.avatar_url}
-                          alt={attendee.user.name || 'Attendee avatar'}
-                          width={40}
-                          height={40}
-                          className="w-full h-full rounded-lg object-cover"
-                        />
-                      ) : (
-                        <span className="text-lg font-bold text-hiveGray-dark">
-                          {attendee.user?.name?.charAt(0) || 'U'}
-                        </span>
-                      )}
-                    </div>
-                    <div>
-                      <p className="font-semibold text-hiveGray-dark">
-                        {attendee.user?.name || 'Unknown User'}
-                      </p>
-                      <p className="text-sm text-hiveGray">
-                        {attendee.user?.email || 'No email'}
-                      </p>
-                      <p className="text-xs text-hiveGray mt-1">
-                        Registered: {new Date(attendee.created_at).toLocaleDateString()}
-                      </p>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-3">
-                    <div className="text-right">
-                      <span
-                        className={`px-2 py-1 rounded text-xs font-semibold ${
-                          attendee.status === 'confirmed'
-                            ? 'bg-green-100 text-green-700'
-                            : 'bg-yellow-100 text-yellow-700'
-                        }`}
-                      >
-                        {attendee.status}
-                      </span>
-                    </div>
-                    {isAdmin && (
-                      <button className="p-2 hover:bg-red-100 rounded-lg transition-colors">
-                        <X className="w-4 h-4 text-red-500" />
-                      </button>
-                    )}
-                  </div>
-                </motion.div>
-              ))
-              )}
-            </div>
 
-            {isAdmin && (
-              <div className="mt-6 pt-4 border-t border-hiveGray-light">
-                <HiveButton className="w-full">
-                  <UserPlus className="w-4 h-4 mr-2" />
-                  Add Attendee
-                </HiveButton>
-              </div>
+                {event.description && <p className="text-sm text-ink-soft line-clamp-2 mb-4">{event.description}</p>}
+
+                <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-sm text-ink-soft mb-4">
+                  <div className="flex items-center gap-2">
+                    <Calendar className="w-4 h-4 text-ink-mute" />
+                    <dd>{fmtDate(event.date)}</dd>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Clock className="w-4 h-4 text-ink-mute" />
+                    <dd>{event.time}</dd>
+                  </div>
+                  <div className="flex items-center gap-2 col-span-2">
+                    <MapPin className="w-4 h-4 text-ink-mute" />
+                    <dd className="truncate">{event.location || 'Location to be announced'}</dd>
+                  </div>
+                </dl>
+
+                <div className="mb-5">
+                  <div className="flex items-center justify-between text-sm">
+                    <span className="flex items-center gap-2 text-ink-soft">
+                      <Users className="w-4 h-4 text-ink-mute" />
+                      <span className="tnum">
+                        {event.attendees}
+                        {event.maxAttendees > 0 ? ` / ${event.maxAttendees}` : ''} signed up
+                      </span>
+                    </span>
+                    {event.maxAttendees > 0 && <span className="label-mono tnum">{fill}%</span>}
+                  </div>
+                  {event.maxAttendees > 0 && (
+                    <div className="mt-2 h-1 w-full bg-paper-2 rounded-full overflow-hidden">
+                      <div className="h-full bg-honey" style={{ width: `${fill}%` }} />
+                    </div>
+                  )}
+                </div>
+
+                <div className="mt-auto flex flex-wrap items-center gap-2 pt-4 border-t border-line">
+                  <HiveButton variant="outline" size="sm" onClick={() => handleViewAttendees(event.id)}>
+                    <Users className="w-4 h-4" /> Attendees
+                  </HiveButton>
+                  <button
+                    onClick={() => goToEvent(event.id)}
+                    className="inline-flex items-center gap-1 h-9 px-3 text-sm font-semibold text-ink-soft hover:text-ink"
+                  >
+                    Details <ArrowUpRight className="w-4 h-4" />
+                  </button>
+
+                  <span className="flex-1" />
+
+                  {isAdmin && event.status === 'upcoming' && (
+                    <HiveButton size="sm" onClick={() => handleStartEvent(event.id)} loading={busy}>
+                      <Play className="w-4 h-4" /> Start
+                    </HiveButton>
+                  )}
+                  {isAdmin && event.status === 'ongoing' && (
+                    <HiveButton variant="secondary" size="sm" onClick={() => handleEndEvent(event.id)} loading={busy}>
+                      <StopCircle className="w-4 h-4" /> End
+                    </HiveButton>
+                  )}
+
+                  {!isAdmin && event.status === 'upcoming' && (
+                    joined ? (
+                      <span className="inline-flex items-center gap-1.5 h-9 px-3 rounded-full bg-paper-2 text-sm font-semibold text-ink-soft">
+                        <Check className="w-4 h-4" /> Signed up
+                      </span>
+                    ) : full ? (
+                      <span className="inline-flex items-center h-9 px-3 rounded-full border border-line text-sm font-semibold text-ink-mute">Full</span>
+                    ) : (
+                      <HiveButton size="sm" onClick={() => handleRegisterForEvent(event.id)} loading={signingUp === event.id}>
+                        <UserPlus className="w-4 h-4" /> Sign up
+                      </HiveButton>
+                    )
+                  )}
+                  {!isAdmin && event.status === 'ongoing' && joined && (
+                    <HiveButton size="sm" onClick={() => goToEvent(event.id)}>
+                      Check in <ArrowUpRight className="w-4 h-4" />
+                    </HiveButton>
+                  )}
+                </div>
+              </motion.article>
+            );
+          })}
+        </div>
+      )}
+
+      <HiveModal
+        isOpen={!!selectedEvent}
+        onClose={() => setSelectedEvent(null)}
+        title={modalEvent?.title || 'Attendees'}
+        description={
+          attendeesLoading
+            ? 'Loading the list…'
+            : `${attendees.length} signed up${modalEvent && modalEvent.maxAttendees > 0 ? ` of ${modalEvent.maxAttendees}` : ''}`
+        }
+        size="md"
+      >
+        {attendeesLoading ? (
+          <div className="flex items-center justify-center py-10 text-sm text-ink-mute gap-3">
+            <span className="spinner" /> Loading attendees…
+          </div>
+        ) : attendees.length === 0 ? (
+          <div className="py-10 text-center">
+            <h3 className="display text-xl">Nobody has signed up yet</h3>
+            <p className="mt-2 text-sm text-ink-soft">
+              {isAdmin ? 'Share the event with your members, or start it when people arrive.' : 'Be the first to sign up from the event list.'}
+            </p>
+          </div>
+        ) : (
+          <div className="space-y-4">
+            {attendees.length > 6 && (
+              <HiveInput type="search" placeholder="Search by name or email" value={attendeeQuery} onChange={(e) => setAttendeeQuery(e.target.value)} aria-label="Search attendees" />
             )}
+            <ul className="divide-y divide-line max-h-[50vh] overflow-y-auto scrollbar-thin -mx-1 px-1">
+              {filteredAttendees.length === 0 && <li className="py-6 text-sm text-ink-mute text-center">No attendee matches that search.</li>}
+              {filteredAttendees.map((attendee) => {
+                const name = attendee.user?.name || 'Member';
+                const when = attendee.joined_at || attendee.created_at;
+                return (
+                  <li key={attendee.id} className="flex items-center gap-3 py-3">
+                    <span className="w-9 h-9 rounded-full bg-paper-3 inline-flex items-center justify-center text-sm font-bold text-ink overflow-hidden shrink-0">
+                      {attendee.user?.avatar_url ? (
+                        <Image src={attendee.user.avatar_url} alt="" width={36} height={36} className="w-full h-full object-cover" />
+                      ) : (
+                        name.charAt(0).toUpperCase()
+                      )}
+                    </span>
+                    <span className="flex-1 min-w-0">
+                      <span className="block text-sm font-semibold truncate">{name}</span>
+                      <span className="block text-xs text-ink-mute truncate">{attendee.user?.email || 'Email not shared'}</span>
+                    </span>
+                    <span className="text-right shrink-0">
+                      {attendee.status && <span className="block text-2xs uppercase tracking-wider text-ink-soft">{attendee.status}</span>}
+                      {when && <span className="block text-xs text-ink-mute tnum">{new Date(when).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</span>}
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
           </div>
         )}
       </HiveModal>

@@ -1,80 +1,35 @@
 'use client'
 
-import React, { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback } from 'react'
+import Link from 'next/link'
 import { motion } from 'framer-motion'
-import { useAuth } from '@/contexts/AuthContext'
+import { Users, Calendar, Clock, Activity, Download, RefreshCw, ArrowUpRight } from 'lucide-react'
 import { useOrganization } from '@/contexts/OrganizationContext'
-import { ProtectedRoute } from '@/components/common/ProtectedRoute'
 import { organizationService, eventService, userService } from '@/lib/services'
-import { 
-  BarChart3, 
-  TrendingUp, 
-  Users, 
-  Calendar, 
-  Award,
-  Clock,
-  Target,
-  Activity,
-  PieChart,
-  LineChart,
-  Download,
-  Filter,
-  RefreshCw,
-  Eye,
-  EyeOff,
-  Zap,
-  Star,
-  AlertCircle,
-  CheckCircle,
-  XCircle
-} from 'lucide-react'
+import { supabase } from '@/lib/supabase'
+import { VolunteerHours } from '@/lib/types'
 import HiveCard from '@/components/common/HiveCard'
 import HiveButton from '@/components/common/HiveButton'
+import StatCard from '@/components/dashboard/StatCard'
 
 interface AnalyticsData {
-  overview: {
-    totalMembers: number
-    activeEvents: number
-    completedEvents: number
-    totalVolunteerHours: number
-    averageParticipation: number
-    memberGrowth: number
-    eventGrowth: number
-  }
-  memberStats: {
-    newMembers: number
-    activeMembers: number
-    inactiveMembers: number
-    topVolunteers: Array<{
-      id: string
-      name: string
-      hours: number
-      events: number
-    }>
-  }
-  eventStats: {
-    upcomingEvents: number
-    ongoingEvents: number
-    completedEvents: number
-    cancelledEvents: number
-    averageAttendance: number
-    popularCategories: Array<{
-      category: string
-      count: number
-      percentage: number
-    }>
-  }
-  engagement: {
-    registrationRate: number
-    attendanceRate: number
-    retentionRate: number
-    satisfactionScore: number
-  }
-  trends: {
-    monthlyMembers: Array<{ month: string; count: number }>
-    monthlyEvents: Array<{ month: string; count: number }>
-    monthlyHours: Array<{ month: string; hours: number }>
-  }
+  totalMembers: number
+  newMembers: number
+  activeMembers: number
+  inactiveMembers: number
+  upcomingEvents: number
+  ongoingEvents: number
+  completedEvents: number
+  cancelledEvents: number
+  eventsInRange: number
+  totalVolunteerHours: number
+  hoursInRange: number
+  totalAttendees: number
+  averageAttendance: number
+  /** Attendees ÷ capacity across events that set a capacity, as a percentage. */
+  fillRate: number | null
+  topVolunteers: Array<{ id: string; name: string; hours: number; entries: number }>
+  eventTypes: Array<{ type: string; count: number; percentage: number }>
 }
 
 interface TimeRange {
@@ -91,541 +46,383 @@ const TIME_RANGES: TimeRange[] = [
   { label: 'Last year', value: '1y', days: 365 },
 ]
 
+const round1 = (n: number) => Math.round(n * 10) / 10
+
+/**
+ * Hours for one organization: rows stamped with the organization, plus rows
+ * that only reference one of its events. De-duplicated by id.
+ */
+async function loadOrganizationHours(orgId: string, eventIds: string[]): Promise<VolunteerHours[]> {
+  const byOrg = await supabase.from('volunteer_hours').select('*').eq('organization_id', orgId)
+  if (byOrg.error) throw byOrg.error
+  const rows = new Map<string, VolunteerHours>()
+  ;(byOrg.data || []).forEach((h: VolunteerHours) => rows.set(h.id, h))
+  if (eventIds.length > 0) {
+    const byEvent = await supabase.from('volunteer_hours').select('*').in('event_id', eventIds)
+    if (byEvent.error) throw byEvent.error
+    ;(byEvent.data || []).forEach((h: VolunteerHours) => rows.set(h.id, h))
+  }
+  return Array.from(rows.values())
+}
+
 export default function AdminAnalytics() {
-  const { user } = useAuth()
   const { selectedOrg, isAdmin } = useOrganization()
-  const [analyticsData, setAnalyticsData] = useState<AnalyticsData | null>(null)
+  const [data, setData] = useState<AnalyticsData | null>(null)
   const [loading, setLoading] = useState(true)
-  const [timeRange, setTimeRange] = useState<TimeRange>(TIME_RANGES[1]) // 30 days default
-  const [viewMode, setViewMode] = useState<'overview' | 'detailed'>('overview')
+  const [refreshing, setRefreshing] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [timeRange, setTimeRange] = useState<TimeRange>(TIME_RANGES[1])
 
-  const loadAnalytics = useCallback(async () => {
-    if (!selectedOrg) return
+  const loadAnalytics = useCallback(
+    async (isRefresh = false) => {
+      if (!selectedOrg) return
 
-    try {
-      setLoading(true)
-      
-      const endDate = new Date()
-      const startDate = new Date()
-      startDate.setDate(startDate.getDate() - timeRange.days)
+      try {
+        if (isRefresh) setRefreshing(true)
+        else setLoading(true)
+        setError(null)
 
-      // Load comprehensive analytics data
-      const [
-        members,
-        events,
-        volunteerHours
-      ] = await Promise.all([
-        organizationService.getMembers(selectedOrg.id),
-        eventService.getByOrganization(selectedOrg.id),
-        userService.getVolunteerHours(selectedOrg.id)
-      ])
+        const startDate = new Date()
+        startDate.setDate(startDate.getDate() - timeRange.days)
 
-      // Get event attendees for attendance calculations
-      const eventAttendees = await Promise.all(
-        events.map(event => 
-          eventService.getAttendees(event.id).then(attendees => ({
-            eventId: event.id,
-            attendees: attendees.length
-          }))
-        )
-      )
+        const [members, events] = await Promise.all([
+          organizationService.getMembers(selectedOrg.id),
+          eventService.getByOrganization(selectedOrg.id),
+        ])
 
-      // Calculate overview stats
-      const totalVolunteerHours = volunteerHours.reduce((sum, hours) => sum + hours.hours, 0)
-      const activeEvents = events.filter(e => e.status === 'published' || e.status === 'in_progress')
-      const completedEvents = events.filter(e => e.status === 'completed')
-      const upcomingEvents = events.filter(e => e.status === 'published')
+        const [volunteerHours, eventAttendees] = await Promise.all([
+          loadOrganizationHours(
+            selectedOrg.id,
+            events.map((e) => e.id)
+          ),
+          Promise.all(
+            events.map((event) =>
+              eventService.getAttendees(event.id).then((attendees) => ({ eventId: event.id, attendees: attendees.length }))
+            )
+          ),
+        ])
 
-      // Calculate member growth
-      const recentMembers = members.filter(m => {
-        const joinDate = new Date(m.joined_at)
-        return joinDate >= startDate
-      }).length
+        const inRange = (d?: string) => !!d && new Date(d) >= startDate
 
-      const memberGrowth = members.length > 0 ? 
-        Math.round((recentMembers / members.length) * 100) : 0
+        const completed = events.filter((e) => e.status === 'completed')
+        const totalVolunteerHours = round1(volunteerHours.reduce((s, h) => s + Number(h.hours || 0), 0))
+        const hoursInRange = round1(volunteerHours.filter((h) => inRange(h.date)).reduce((s, h) => s + Number(h.hours || 0), 0))
 
-      // Calculate event growth
-      const recentEvents = events.filter(e => {
-        const eventDate = new Date(e.created_at)
-        return eventDate >= startDate
-      }).length
+        const totalAttendees = eventAttendees.reduce((s, ea) => s + ea.attendees, 0)
+        const averageAttendance = events.length ? Math.round(totalAttendees / events.length) : 0
 
-      const eventGrowth = events.length > 0 ? 
-        Math.round((recentEvents / events.length) * 100) : 0
+        const withCapacity = events.filter((e) => (e.max_attendees || e.capacity || 0) > 0)
+        const capacity = withCapacity.reduce((s, e) => s + (e.max_attendees || e.capacity || 0), 0)
+        const attendeesWithCapacity = eventAttendees
+          .filter((ea) => withCapacity.some((e) => e.id === ea.eventId))
+          .reduce((s, ea) => s + ea.attendees, 0)
+        const fillRate = capacity > 0 ? Math.min(100, Math.round((attendeesWithCapacity / capacity) * 100)) : null
 
-      // Calculate average participation
-      const totalAttendees = eventAttendees.reduce((sum, ea) => sum + ea.attendees, 0)
-      const averageParticipation = events.length > 0 ? 
-        Math.round(totalAttendees / events.length) : 0
-
-      // Top volunteers
-      const volunteerStats = volunteerHours.reduce((acc, hours) => {
-        const existing = acc.find(v => v.user_id === hours.user_id)
-        if (existing) {
-          existing.hours += hours.hours
-          existing.events += 1
-        } else {
-          acc.push({
-            user_id: hours.user_id,
-            hours: hours.hours,
-            events: 1
-          })
-        }
-        return acc
-      }, [] as Array<{ user_id: string; hours: number; events: number }>)
-
-      const topVolunteers = await Promise.all(
-        volunteerStats
-          .sort((a, b) => b.hours - a.hours)
+        // Top volunteers by hours
+        const perUser = new Map<string, { hours: number; entries: number }>()
+        volunteerHours.forEach((h) => {
+          const cur = perUser.get(h.user_id) || { hours: 0, entries: 0 }
+          cur.hours += Number(h.hours || 0)
+          cur.entries += 1
+          perUser.set(h.user_id, cur)
+        })
+        const topIds = Array.from(perUser.entries())
+          .sort((a, b) => b[1].hours - a[1].hours)
           .slice(0, 5)
-          .map(async (volunteer) => {
-            const userData = await userService.getById(volunteer.user_id)
-            return {
-              id: volunteer.user_id,
-              name: userData?.name || 'Unknown',
-              hours: volunteer.hours,
-              events: volunteer.events
+        const memberNames = new Map<string, string>()
+        members.forEach((m: any) => {
+          const name = m.users?.name || m.users?.[0]?.name
+          if (name) memberNames.set(m.user_id, name)
+        })
+        const topVolunteers = await Promise.all(
+          topIds.map(async ([id, v]) => {
+            let name = memberNames.get(id)
+            if (!name) {
+              const u = await userService.getById(id).catch(() => null)
+              name = u?.name || 'Former member'
             }
+            return { id, name, hours: round1(v.hours), entries: v.entries }
           })
-      )
+        )
 
-      // Event categories (using event_type instead of category)
-      const categoryCounts = events.reduce((acc, event) => {
-        const category = (event as any).category || event.event_type || 'Other'
-        acc[category] = (acc[category] || 0) + 1
-        return acc
-      }, {} as Record<string, number>)
+        // Event types
+        const typeCounts = events.reduce((acc, event) => {
+          const type = (event as any).category || event.event_type || 'Other'
+          acc[type] = (acc[type] || 0) + 1
+          return acc
+        }, {} as Record<string, number>)
+        const eventTypes = Object.entries(typeCounts)
+          .map(([type, count]) => ({ type, count, percentage: events.length ? Math.round((count / events.length) * 100) : 0 }))
+          .sort((a, b) => b.count - a.count)
+          .slice(0, 6)
 
-      const popularCategories = Object.entries(categoryCounts)
-        .map(([category, count]) => ({
-          category,
-          count,
-          percentage: Math.round((count / events.length) * 100)
-        }))
-        .sort((a, b) => b.count - a.count)
-        .slice(0, 5)
-
-      // Engagement metrics
-      const registrationRate = events.length > 0 ? 
-        Math.round((totalAttendees / (events.length * 50)) * 100) : 0 // Assuming 50 max attendees average
-      
-      const attendanceRate = completedEvents.length > 0 ? 
-        Math.round((totalAttendees / completedEvents.length) * 100) : 0
-
-      const retentionRate = members.length > 0 ? 
-        Math.round((members.filter(m => m.is_active).length / members.length) * 100) : 0
-
-      // Generate trend data (simplified - in production, you'd query historical data)
-      const monthlyMembers = Array.from({ length: 6 }, (_, i) => {
-        const date = new Date()
-        date.setMonth(date.getMonth() - (5 - i))
-        return {
-          month: date.toLocaleDateString('en-US', { month: 'short' }),
-          count: Math.floor(Math.random() * 10) + 5 // Mock data
-        }
-      })
-
-      const monthlyEvents = Array.from({ length: 6 }, (_, i) => {
-        const date = new Date()
-        date.setMonth(date.getMonth() - (5 - i))
-        return {
-          month: date.toLocaleDateString('en-US', { month: 'short' }),
-          count: Math.floor(Math.random() * 5) + 2 // Mock data
-        }
-      })
-
-      const monthlyHours = Array.from({ length: 6 }, (_, i) => {
-        const date = new Date()
-        date.setMonth(date.getMonth() - (5 - i))
-        return {
-          month: date.toLocaleDateString('en-US', { month: 'short' }),
-          hours: Math.floor(Math.random() * 100) + 50 // Mock data
-        }
-      })
-
-      setAnalyticsData({
-        overview: {
+        setData({
           totalMembers: members.length,
-          activeEvents: activeEvents.length,
-          completedEvents: completedEvents.length,
+          newMembers: members.filter((m) => inRange(m.joined_at)).length,
+          activeMembers: members.filter((m) => m.is_active).length,
+          inactiveMembers: members.filter((m) => !m.is_active).length,
+          upcomingEvents: events.filter((e) => e.status === 'published').length,
+          ongoingEvents: events.filter((e) => e.status === 'in_progress').length,
+          completedEvents: completed.length,
+          cancelledEvents: events.filter((e) => e.status === 'cancelled').length,
+          eventsInRange: events.filter((e) => inRange(e.date)).length,
           totalVolunteerHours,
-          averageParticipation,
-          memberGrowth,
-          eventGrowth
-        },
-        memberStats: {
-          newMembers: recentMembers,
-          activeMembers: members.filter(m => m.is_active).length,
-          inactiveMembers: members.filter(m => !m.is_active).length,
-          topVolunteers
-        },
-        eventStats: {
-          upcomingEvents: upcomingEvents.length,
-          ongoingEvents: events.filter(e => e.status === 'in_progress').length,
-          completedEvents: completedEvents.length,
-          cancelledEvents: events.filter(e => e.status === 'cancelled').length,
-          averageAttendance: averageParticipation,
-          popularCategories
-        },
-        engagement: {
-          registrationRate,
-          attendanceRate,
-          retentionRate,
-          satisfactionScore: 85 // Mock data
-        },
-        trends: {
-          monthlyMembers,
-          monthlyEvents,
-          monthlyHours
-        }
-      })
-
-    } catch (error) {
-      console.error('Error loading analytics:', error)
-    } finally {
-      setLoading(false)
-    }
-  }, [selectedOrg, timeRange])
+          hoursInRange,
+          totalAttendees,
+          averageAttendance,
+          fillRate,
+          topVolunteers,
+          eventTypes,
+        })
+      } catch (err: any) {
+        console.error('Error loading analytics:', err)
+        setError(err?.message || 'Could not load analytics.')
+      } finally {
+        setLoading(false)
+        setRefreshing(false)
+      }
+    },
+    [selectedOrg, timeRange]
+  )
 
   useEffect(() => {
     if (selectedOrg && isAdmin) {
       loadAnalytics()
-  }
+    } else {
+      setLoading(false)
+    }
   }, [selectedOrg, isAdmin, loadAnalytics])
 
   const exportAnalytics = () => {
-    if (!analyticsData) return
+    if (!data || !selectedOrg) return
 
-    const csvData = [
+    const rows: Array<[string, string | number]> = [
       ['Metric', 'Value'],
-      ['Total Members', analyticsData.overview.totalMembers],
-      ['Active Events', analyticsData.overview.activeEvents],
-      ['Completed Events', analyticsData.overview.completedEvents],
-      ['Total Volunteer Hours', analyticsData.overview.totalVolunteerHours],
-      ['Average Participation', analyticsData.overview.averageParticipation],
-      ['Member Growth (%)', analyticsData.overview.memberGrowth],
-      ['Event Growth (%)', analyticsData.overview.eventGrowth],
-      ['Registration Rate (%)', analyticsData.engagement.registrationRate],
-      ['Attendance Rate (%)', analyticsData.engagement.attendanceRate],
-      ['Retention Rate (%)', analyticsData.engagement.retentionRate],
+      ['Organization', selectedOrg.name],
+      ['Range', timeRange.label],
+      ['Total members', data.totalMembers],
+      [`New members (${timeRange.label})`, data.newMembers],
+      ['Active members', data.activeMembers],
+      ['Upcoming events', data.upcomingEvents],
+      ['Events in progress', data.ongoingEvents],
+      ['Completed events', data.completedEvents],
+      ['Cancelled events', data.cancelledEvents],
+      [`Events (${timeRange.label})`, data.eventsInRange],
+      ['Total volunteer hours', data.totalVolunteerHours],
+      [`Volunteer hours (${timeRange.label})`, data.hoursInRange],
+      ['Total sign-ups', data.totalAttendees],
+      ['Average sign-ups per event', data.averageAttendance],
+      ['Fill rate (%)', data.fillRate ?? 'n/a'],
     ]
-
-    const csv = csvData.map(row => row.join(',')).join('\n')
+    const escape = (v: string | number) => `"${String(v).replace(/"/g, '""')}"`
+    const csv = rows.map((r) => r.map(escape).join(',')).join('\n')
     const blob = new Blob([csv], { type: 'text/csv' })
     const url = window.URL.createObjectURL(blob)
     const a = document.createElement('a')
     a.href = url
-    a.download = `analytics-${selectedOrg?.name}-${new Date().toISOString().split('T')[0]}.csv`
+    a.download = `analytics-${selectedOrg.name.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}-${new Date().toISOString().split('T')[0]}.csv`
     a.click()
     window.URL.revokeObjectURL(url)
   }
 
+  if (!selectedOrg) return null
+
   if (!isAdmin) {
     return (
-      <ProtectedRoute requireAdmin={true}>
-        <div>Access denied</div>
-      </ProtectedRoute>
+      <div className="max-w-md">
+        <p className="label-mono">{selectedOrg.name}</p>
+        <h2 className="display text-3xl mt-2">Analytics are for administrators</h2>
+        <p className="mt-3 text-ink-soft">Your own hours and events are on your stats page.</p>
+        <Link
+          href={`/organizations/${selectedOrg.id}/stats`}
+          className="mt-6 inline-flex h-11 px-5 rounded-full bg-ink text-paper text-sm font-semibold items-center gap-2"
+        >
+          Your stats <ArrowUpRight className="w-4 h-4" />
+        </Link>
+      </div>
     )
   }
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-gradient-to-br from-blue-50 via-white to-purple-50 flex items-center justify-center">
-        <motion.div
-          initial={{ opacity: 0, scale: 0.8 }}
-          animate={{ opacity: 1, scale: 1 }}
-          className="text-center"
-        >
-          <div className="w-16 h-16 border-4 border-blue-200 border-t-blue-600 rounded-full animate-spin mx-auto mb-4"></div>
-          <p className="text-gray-600 font-semibold">Loading analytics...</p>
-        </motion.div>
+      <div className="flex items-center justify-center min-h-[40vh] text-sm text-ink-mute gap-3">
+        <span className="spinner" /> Counting members, events and hours…
       </div>
     )
   }
 
+  const maxType = data ? Math.max(1, ...data.eventTypes.map((t) => t.count)) : 1
+  const maxVolunteer = data ? Math.max(1, ...data.topVolunteers.map((v) => v.hours)) : 1
+
   return (
-    <div className="min-h-screen bg-gradient-to-br from-blue-50 via-white to-purple-50">
-      <div className="container mx-auto px-4 py-8">
-        {/* Header */}
-        <motion.div
-          initial={{ opacity: 0, y: -20 }}
-          animate={{ opacity: 1, y: 0 }}
-          className="mb-8"
-        >
-          <div className="flex items-center justify-between">
-            <div>
-              <h1 className="text-4xl font-bold bg-gradient-to-r from-blue-600 to-purple-600 bg-clip-text text-transparent">
-                Analytics Dashboard
-              </h1>
-              <p className="text-gray-600 mt-2">
-                Insights for {selectedOrg?.name} organization
-              </p>
-            </div>
-            <div className="flex items-center gap-3">
-              <select
-                value={timeRange.value}
-                onChange={(e) => {
-                  const range = TIME_RANGES.find(r => r.value === e.target.value)
-                  if (range) setTimeRange(range)
-                }}
-                className="px-4 py-2 border border-gray-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-              >
-                {TIME_RANGES.map(range => (
-                  <option key={range.value} value={range.value}>
-                    {range.label}
-                  </option>
-                ))}
-              </select>
-              <HiveButton
-                variant="secondary"
-                onClick={() => setViewMode(viewMode === 'overview' ? 'detailed' : 'overview')}
-                className="flex items-center gap-2"
-              >
-                {viewMode === 'overview' ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
-                {viewMode === 'overview' ? 'Detailed View' : 'Overview'}
-              </HiveButton>
-              <HiveButton
-                variant="secondary"
-                onClick={exportAnalytics}
-                className="flex items-center gap-2"
-              >
-                <Download className="w-4 h-4" />
-                Export
-              </HiveButton>
-              <HiveButton
-                variant="primary"
-                onClick={loadAnalytics}
-                className="flex items-center gap-2"
-              >
-                <RefreshCw className="w-4 h-4" />
-                Refresh
-              </HiveButton>
-            </div>
-          </div>
-        </motion.div>
-
-        {analyticsData && (
-          <>
-            {/* Overview Stats */}
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
-              <motion.div
-                initial={{ opacity: 0, y: 20 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ delay: 0.1 }}
-              >
-                <HiveCard className="relative overflow-hidden">
-                  <div className="absolute top-0 right-0 w-20 h-20 bg-gradient-to-br from-blue-500/20 to-blue-600/20 rounded-full -translate-y-10 translate-x-10"></div>
-                  <div className="relative">
-                    <div className="flex items-center justify-between mb-4">
-                      <div className="p-3 bg-blue-100 rounded-xl">
-                        <Users className="w-6 h-6 text-blue-600" />
-                      </div>
-                      <div className="text-right">
-                        <p className="text-2xl font-bold text-gray-900">{analyticsData.overview.totalMembers}</p>
-                        <p className="text-sm text-gray-600">Total Members</p>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-2 text-sm">
-                      <TrendingUp className="w-4 h-4 text-green-600" />
-                      <span className="text-green-600 font-semibold">+{analyticsData.overview.memberGrowth}%</span>
-                      <span className="text-gray-500">growth</span>
-                    </div>
-                  </div>
-                </HiveCard>
-              </motion.div>
-
-              <motion.div
-                initial={{ opacity: 0, y: 20 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ delay: 0.2 }}
-              >
-                <HiveCard className="relative overflow-hidden">
-                  <div className="absolute top-0 right-0 w-20 h-20 bg-gradient-to-br from-purple-500/20 to-purple-600/20 rounded-full -translate-y-10 translate-x-10"></div>
-                  <div className="relative">
-                    <div className="flex items-center justify-between mb-4">
-                      <div className="p-3 bg-purple-100 rounded-xl">
-                        <Calendar className="w-6 h-6 text-purple-600" />
-                      </div>
-                      <div className="text-right">
-                        <p className="text-2xl font-bold text-gray-900">{analyticsData.overview.activeEvents}</p>
-                        <p className="text-sm text-gray-600">Active Events</p>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-2 text-sm">
-                      <Activity className="w-4 h-4 text-purple-600" />
-                      <span className="text-purple-600 font-semibold">{analyticsData.overview.completedEvents}</span>
-                      <span className="text-gray-500">completed</span>
-                </div>
-                </div>
-              </HiveCard>
-            </motion.div>
-
-              <motion.div
-                initial={{ opacity: 0, y: 20 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ delay: 0.3 }}
-              >
-                <HiveCard className="relative overflow-hidden">
-                  <div className="absolute top-0 right-0 w-20 h-20 bg-gradient-to-br from-green-500/20 to-green-600/20 rounded-full -translate-y-10 translate-x-10"></div>
-                  <div className="relative">
-                    <div className="flex items-center justify-between mb-4">
-                      <div className="p-3 bg-green-100 rounded-xl">
-                        <Award className="w-6 h-6 text-green-600" />
-                      </div>
-                      <div className="text-right">
-                        <p className="text-2xl font-bold text-gray-900">{analyticsData.overview.totalVolunteerHours}</p>
-                        <p className="text-sm text-gray-600">Volunteer Hours</p>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-2 text-sm">
-                      <Target className="w-4 h-4 text-green-600" />
-                      <span className="text-green-600 font-semibold">{analyticsData.overview.averageParticipation}</span>
-                      <span className="text-gray-500">avg attendance</span>
+    <div className="space-y-8">
+      <motion.div
+        initial={{ opacity: 0, y: 12 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.5 }}
+        className="flex flex-col lg:flex-row lg:items-end justify-between gap-6"
+      >
+        <div>
+          <p className="label-mono">{selectedOrg.name} · Admin</p>
+          <h2 className="display text-4xl sm:text-5xl mt-2">Analytics</h2>
+          <p className="mt-3 text-ink-soft max-w-xl">Membership, attendance and hours, counted from what members actually did.</p>
         </div>
-                  </div>
-                </HiveCard>
-              </motion.div>
-
-                    <motion.div
-                initial={{ opacity: 0, y: 20 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ delay: 0.4 }}
-              >
-                <HiveCard className="relative overflow-hidden">
-                  <div className="absolute top-0 right-0 w-20 h-20 bg-gradient-to-br from-orange-500/20 to-orange-600/20 rounded-full -translate-y-10 translate-x-10"></div>
-                  <div className="relative">
-                    <div className="flex items-center justify-between mb-4">
-                      <div className="p-3 bg-orange-100 rounded-xl">
-                        <BarChart3 className="w-6 h-6 text-orange-600" />
-                      </div>
-                      <div className="text-right">
-                        <p className="text-2xl font-bold text-gray-900">{analyticsData.engagement.retentionRate}%</p>
-                        <p className="text-sm text-gray-600">Retention Rate</p>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-2 text-sm">
-                      <Star className="w-4 h-4 text-orange-600" />
-                      <span className="text-orange-600 font-semibold">{analyticsData.engagement.satisfactionScore}%</span>
-                      <span className="text-gray-500">satisfaction</span>
-                    </div>
-                  </div>
-                </HiveCard>
-              </motion.div>
-            </div>
-
-            {/* Detailed Analytics */}
-            {viewMode === 'detailed' && (
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 mb-8">
-                {/* Top Volunteers */}
-                <motion.div
-                  initial={{ opacity: 0, y: 20 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ delay: 0.5 }}
-                >
-                  <HiveCard>
-                    <h3 className="text-xl font-bold text-gray-900 mb-6 flex items-center gap-2">
-                      <Award className="w-5 h-5 text-yellow-600" />
-                      Top Volunteers
-                    </h3>
-                    <div className="space-y-4">
-                      {analyticsData.memberStats.topVolunteers.map((volunteer, index) => (
-                        <div key={volunteer.id} className="flex items-center justify-between p-3 bg-gray-50 rounded-xl">
-                          <div className="flex items-center gap-3">
-                            <div className="w-8 h-8 bg-gradient-to-br from-yellow-400 to-orange-500 rounded-full flex items-center justify-center text-white font-bold text-sm">
-                              {index + 1}
-                            </div>
-                            <div>
-                              <p className="font-semibold text-gray-900">{volunteer.name}</p>
-                              <p className="text-sm text-gray-600">{volunteer.events} events</p>
-                            </div>
-                          </div>
-                          <div className="text-right">
-                            <p className="font-bold text-gray-900">{volunteer.hours}h</p>
-                            <p className="text-xs text-gray-500">volunteered</p>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </HiveCard>
-                </motion.div>
-
-                {/* Event Categories */}
-                    <motion.div
-                  initial={{ opacity: 0, y: 20 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ delay: 0.6 }}
-                >
-                  <HiveCard>
-                    <h3 className="text-xl font-bold text-gray-900 mb-6 flex items-center gap-2">
-                      <PieChart className="w-5 h-5 text-purple-600" />
-                      Event Categories
-                    </h3>
-                    <div className="space-y-4">
-                      {analyticsData.eventStats.popularCategories.map((category, index) => (
-                        <div key={category.category} className="flex items-center justify-between">
-                          <div className="flex items-center gap-3">
-                            <div className="w-4 h-4 bg-gradient-to-r from-purple-400 to-pink-400 rounded-full"></div>
-                            <span className="font-semibold text-gray-900 capitalize">{category.category}</span>
-                          </div>
-                          <div className="text-right">
-                            <p className="font-bold text-gray-900">{category.count}</p>
-                            <p className="text-xs text-gray-500">{category.percentage}%</p>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </HiveCard>
-                </motion.div>
-              </div>
-            )}
-
-            {/* Engagement Metrics */}
-            <motion.div
-              initial={{ opacity: 0, y: 20 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: 0.7 }}
-            >
-              <HiveCard>
-                <h3 className="text-xl font-bold text-gray-900 mb-6 flex items-center gap-2">
-                  <Target className="w-5 h-5 text-blue-600" />
-                  Engagement Metrics
-                </h3>
-                <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
-                  <div className="text-center">
-                    <div className="w-16 h-16 bg-blue-100 rounded-full flex items-center justify-center mx-auto mb-3">
-                      <Users className="w-8 h-8 text-blue-600" />
-                    </div>
-                    <p className="text-2xl font-bold text-gray-900">{analyticsData.engagement.registrationRate}%</p>
-                    <p className="text-sm text-gray-600">Registration Rate</p>
-                  </div>
-                  <div className="text-center">
-                    <div className="w-16 h-16 bg-green-100 rounded-full flex items-center justify-center mx-auto mb-3">
-                      <CheckCircle className="w-8 h-8 text-green-600" />
-                    </div>
-                    <p className="text-2xl font-bold text-gray-900">{analyticsData.engagement.attendanceRate}%</p>
-                    <p className="text-sm text-gray-600">Attendance Rate</p>
-                  </div>
-                  <div className="text-center">
-                    <div className="w-16 h-16 bg-purple-100 rounded-full flex items-center justify-center mx-auto mb-3">
-                      <Activity className="w-8 h-8 text-purple-600" />
-                    </div>
-                    <p className="text-2xl font-bold text-gray-900">{analyticsData.engagement.retentionRate}%</p>
-                    <p className="text-sm text-gray-600">Retention Rate</p>
-                  </div>
-                  <div className="text-center">
-                    <div className="w-16 h-16 bg-orange-100 rounded-full flex items-center justify-center mx-auto mb-3">
-                      <Star className="w-8 h-8 text-orange-600" />
-                    </div>
-                    <p className="text-2xl font-bold text-gray-900">{analyticsData.engagement.satisfactionScore}%</p>
-                    <p className="text-sm text-gray-600">Satisfaction Score</p>
-                  </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="sr-only" htmlFor="range">
+            Time range
+          </label>
+          <select
+            id="range"
+            value={timeRange.value}
+            onChange={(e) => {
+              const range = TIME_RANGES.find((r) => r.value === e.target.value)
+              if (range) setTimeRange(range)
+            }}
+            className="h-9 pl-3 pr-8 rounded-full bg-white text-ink text-sm border border-line-strong focus:outline-none focus:border-ink"
+          >
+            {TIME_RANGES.map((range) => (
+              <option key={range.value} value={range.value}>
+                {range.label}
+              </option>
+            ))}
+          </select>
+          <HiveButton variant="outline" size="sm" onClick={exportAnalytics} disabled={!data}>
+            <Download className="w-4 h-4" /> Export CSV
+          </HiveButton>
+          <HiveButton variant="secondary" size="sm" loading={refreshing} onClick={() => loadAnalytics(true)}>
+            <RefreshCw className="w-4 h-4" /> Refresh
+          </HiveButton>
         </div>
-              </HiveCard>
       </motion.div>
-          </>
-        )}
-      </div>
+
+      {error && (
+        <p role="alert" className="text-sm rounded-xl px-4 py-3 border bg-red-50 border-red-200 text-red-800">
+          {error}
+        </p>
+      )}
+
+      {data && (
+        <>
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+            <StatCard title="Members" value={data.totalMembers} icon={Users} note={`${data.newMembers} joined · ${timeRange.label.toLowerCase()}`} />
+            <StatCard
+              title="Events"
+              value={data.upcomingEvents + data.ongoingEvents}
+              icon={Calendar}
+              note={`${data.completedEvents} completed · ${data.cancelledEvents} cancelled`}
+              delay={0.05}
+            />
+            <StatCard
+              title="Volunteer hours"
+              value={data.totalVolunteerHours}
+              icon={Clock}
+              note={`${data.hoursInRange} · ${timeRange.label.toLowerCase()}`}
+              delay={0.1}
+            />
+            <StatCard
+              title="Sign-ups per event"
+              value={data.averageAttendance}
+              icon={Activity}
+              note={data.fillRate === null ? `${data.totalAttendees} sign-ups in total` : `${data.fillRate}% of capacity filled`}
+              delay={0.15}
+            />
+          </div>
+
+          <div className="grid lg:grid-cols-2 gap-6">
+            <HiveCard delay={0.2}>
+              <div className="flex items-center justify-between mb-5">
+                <h3 className="display text-2xl">Top volunteers</h3>
+                <Link href={`/organizations/${selectedOrg.id}/hours`} className="label-mono hover:text-ink">
+                  All hours
+                </Link>
+              </div>
+              {data.topVolunteers.length === 0 ? (
+                <p className="text-sm text-ink-mute">
+                  No hours logged yet. Hours appear once members check in at events or log time themselves.
+                </p>
+              ) : (
+                <ol className="space-y-4">
+                  {data.topVolunteers.map((v, i) => (
+                    <li key={v.id}>
+                      <div className="flex items-center gap-3 text-sm">
+                        <span className="label-mono w-6 tnum">{String(i + 1).padStart(2, '0')}</span>
+                        <span className="flex-1 font-semibold truncate">{v.name}</span>
+                        <span className="text-ink-mute text-xs tnum">
+                          {v.entries} {v.entries === 1 ? 'entry' : 'entries'}
+                        </span>
+                        <span className="display text-xl tnum w-16 text-right">{v.hours}h</span>
+                      </div>
+                      <div className="mt-2 ml-9 h-1 bg-paper-2 rounded-full overflow-hidden">
+                        <motion.div
+                          className="h-full bg-honey"
+                          initial={{ width: 0 }}
+                          animate={{ width: `${(v.hours / maxVolunteer) * 100}%` }}
+                          transition={{ duration: 0.7, delay: 0.25 + i * 0.05, ease: [0.2, 0.7, 0.2, 1] }}
+                        />
+                      </div>
+                    </li>
+                  ))}
+                </ol>
+              )}
+            </HiveCard>
+
+            <HiveCard delay={0.25}>
+              <div className="flex items-center justify-between mb-5">
+                <h3 className="display text-2xl">Event types</h3>
+                <Link href={`/organizations/${selectedOrg.id}/events`} className="label-mono hover:text-ink">
+                  All events
+                </Link>
+              </div>
+              {data.eventTypes.length === 0 ? (
+                <p className="text-sm text-ink-mute">No events yet. Create one and its type will be counted here.</p>
+              ) : (
+                <ul className="space-y-4">
+                  {data.eventTypes.map((t, i) => (
+                    <li key={t.type}>
+                      <div className="flex items-center justify-between text-sm">
+                        <span className="font-semibold capitalize">{t.type.replace(/_/g, ' ')}</span>
+                        <span className="text-ink-mute tnum">
+                          {t.count} · {t.percentage}%
+                        </span>
+                      </div>
+                      <div className="mt-2 h-1 bg-paper-2 rounded-full overflow-hidden">
+                        <motion.div
+                          className="h-full bg-ink"
+                          initial={{ width: 0 }}
+                          animate={{ width: `${(t.count / maxType) * 100}%` }}
+                          transition={{ duration: 0.7, delay: 0.3 + i * 0.05, ease: [0.2, 0.7, 0.2, 1] }}
+                        />
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </HiveCard>
+          </div>
+
+          <HiveCard delay={0.3}>
+            <h3 className="display text-2xl mb-5">Membership and attendance</h3>
+            <dl className="grid grid-cols-2 md:grid-cols-4 gap-4">
+              {[
+                { l: 'Active members', v: data.activeMembers, n: `${data.inactiveMembers} inactive` },
+                { l: `New · ${timeRange.label.toLowerCase()}`, v: data.newMembers, n: 'joined in this range' },
+                { l: 'Total sign-ups', v: data.totalAttendees, n: 'across all events' },
+                {
+                  l: 'Capacity filled',
+                  v: data.fillRate === null ? '—' : `${data.fillRate}%`,
+                  n: data.fillRate === null ? 'no events set a capacity' : 'sign-ups ÷ capacity',
+                },
+              ].map((s) => (
+                <div key={s.l} className="rounded-xl border border-line p-4">
+                  <dt className="label-mono">{s.l}</dt>
+                  <dd className="display text-3xl mt-2 tnum">{s.v}</dd>
+                  <dd className="text-xs text-ink-mute mt-1">{s.n}</dd>
+                </div>
+              ))}
+            </dl>
+          </HiveCard>
+        </>
+      )}
     </div>
   )
 }

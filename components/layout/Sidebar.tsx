@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
-  Home,
+  LayoutGrid,
   Calendar,
   Building2,
   Settings,
@@ -13,335 +13,295 @@ import {
   ChevronsRight,
   Shield,
   Users,
-  Sparkles,
+  BarChart3,
+  Clock,
+  X,
+  Check,
+  Plus,
+  FileText,
 } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { cn } from '@/lib/utils';
 import { useOrganization } from '@/contexts/OrganizationContext';
+import { useAuth } from '@/contexts/AuthContext';
 import { usePermissions } from '@/components/common/ProtectedRoute';
 
 interface SidebarProps {
   userRole?: 'super_admin' | 'admin' | 'user';
-  onLogout?: () => void;
   isCollapsed?: boolean;
   onToggleCollapse?: () => void;
+  mobileOpen?: boolean;
+  onCloseMobile?: () => void;
+}
+
+export function HiveMark({ className }: { className?: string }) {
+  return <span className={cn('hex inline-block bg-honey', className)} aria-hidden />;
 }
 
 export default function Sidebar({
-  userRole = 'user',
-  onLogout,
   isCollapsed = false,
   onToggleCollapse,
+  mobileOpen = false,
+  onCloseMobile,
 }: SidebarProps) {
   const pathname = usePathname();
   const router = useRouter();
-  const [isOrgMenuOpen, setIsOrgMenuOpen] = useState(false);
-  const [hoveredItem, setHoveredItem] = useState<string | null>(null);
-  const { selectedOrg, setSelectedOrg, organizations, isAdmin, canCreateEvents, canManageMembers, canViewAnalytics } = useOrganization();
+  const { signOut } = useAuth();
+  const [orgMenuOpen, setOrgMenuOpen] = useState(false);
+  const { selectedOrg, setSelectedOrg, organizations, isAdmin, canViewAnalytics } = useOrganization();
   const { isSuperAdmin } = usePermissions();
 
-  // Dynamic navigation items based on permissions
-  const navItems = [
-    {
-      icon: Home,
-      label: 'Dashboard',
-      href: isSuperAdmin ? '/super-admin' : 
-            isAdmin ? '/dashboard/admin' : '/dashboard/user',
-    },
+  const dashboardHref = isSuperAdmin ? '/super-admin' : isAdmin ? '/dashboard/admin' : '/dashboard/user';
+
+  const primary = [
+    { icon: LayoutGrid, label: 'Dashboard', href: dashboardHref, match: ['/dashboard', '/super-admin'] },
     { icon: Calendar, label: 'Calendar', href: '/calendar' },
-    { icon: Building2, label: 'Organizations', href: '/organizations' },
-    ...(canViewAnalytics ? [{ icon: Sparkles, label: 'Analytics', href: `/organizations/${selectedOrg?.id}/analytics` }] : []),
-    { icon: Settings, label: 'Settings', href: '/settings' },
+    { icon: Building2, label: 'Organizations', href: '/organizations', exact: true },
+    { icon: Clock, label: 'My hours', href: '/volunteer-hours' },
   ];
 
-  // Add super admin specific navigation
-  if (isSuperAdmin) {
-    navItems.splice(1, 0, {
-      icon: Shield,
-      label: 'Admin Management',
-      href: '/super-admin',
-    });
-  }
+  const orgItems = selectedOrg
+    ? [
+        { icon: Building2, label: 'Overview', href: `/organizations/${selectedOrg.id}`, exact: true },
+        { icon: Calendar, label: 'Events', href: `/organizations/${selectedOrg.id}/events` },
+        { icon: BarChart3, label: 'Stats', href: `/organizations/${selectedOrg.id}/stats` },
+        ...(!isAdmin ? [{ icon: Shield, label: 'My roles', href: `/organizations/${selectedOrg.id}/my-roles` }] : []),
+        ...(isAdmin && canViewAnalytics
+          ? [{ icon: BarChart3, label: 'Analytics', href: `/organizations/${selectedOrg.id}/analytics` }]
+          : []),
+        { icon: Users, label: 'Members', href: `/organizations/${selectedOrg.id}/members` },
+        ...(isAdmin
+          ? [
+              { icon: FileText, label: 'Audit log', href: `/audit-log?org=${selectedOrg.id}`, match: ['/audit-log'] },
+              { icon: Settings, label: 'Org settings', href: `/organizations/${selectedOrg.id}/settings` },
+            ]
+          : []),
+      ]
+    : [];
 
-  // Add organization-specific admin navigation
-  if (selectedOrg && isAdmin) {
-    const orgAdminItems = [
-      { icon: Users, label: 'Members', href: `/organizations/${selectedOrg?.id}/members` },
-      { icon: Calendar, label: 'Events', href: `/organizations/${selectedOrg?.id}/events` },
-      { icon: Settings, label: 'Settings', href: `/organizations/${selectedOrg?.id}/settings` },
-    ];
-    
-    // Insert organization admin items after Organizations
-    const orgIndex = navItems.findIndex(item => item.label === 'Organizations');
-    if (orgIndex !== -1) {
-      navItems.splice(orgIndex + 1, 0, ...orgAdminItems);
-    }
-  }
+  const bottom = [
+    ...(isSuperAdmin ? [{ icon: Shield, label: 'Admin management', href: '/super-admin' }] : []),
+    { icon: Settings, label: 'Settings', href: '/settings', exact: true },
+  ];
+
+  const isActive = (item: { href: string; exact?: boolean; match?: string[] }) => {
+    if (!pathname) return false;
+    if (item.match) return item.match.some((m) => pathname === m || pathname.startsWith(m + '/'));
+    if (item.exact) return pathname === item.href || pathname === item.href + '/';
+    return pathname === item.href || pathname.startsWith(item.href + '/');
+  };
 
   const handleOrgSelect = (org: typeof selectedOrg) => {
     if (!org) return;
     setSelectedOrg(org);
-    setIsOrgMenuOpen(false);
+    setOrgMenuOpen(false);
+    onCloseMobile?.();
     router.push(`/organizations/${org.id}`);
   };
 
-  return (
-    <motion.aside
-      className="fixed left-0 top-0 h-screen bg-white text-gray-800 flex flex-col z-40 border-r border-yellow-200 shadow-xl"
-      initial={{ width: 256 }}
-      animate={{ width: isCollapsed ? 72 : 256 }}
-      transition={{ duration: 0.25, ease: [0.4, 0, 0.2, 1] }}
-    >
-      <div className="p-5 border-b border-yellow-200 flex items-center justify-center relative overflow-hidden bg-gradient-to-br from-yellow-50 to-white">
-        {!isCollapsed ? (
-          <Link href="/" className="flex items-center gap-3 group relative z-10">
-            <motion.div
-              whileHover={{ rotate: 180, scale: 1.1 }}
-              transition={{ duration: 0.5, ease: 'easeInOut' }}
-              className="relative"
-            >
-              <svg 
-                className="w-9 h-9 text-yellow-500 fill-yellow-500/20 drop-shadow-md" 
-                viewBox="0 0 24 24" 
-                xmlns="http://www.w3.org/2000/svg"
-              >
-                <path d="M12 2L20 7L20 17L12 22L4 17L4 7L12 2Z" />
-              </svg>
-              <Sparkles className="w-4 h-4 text-yellow-600 absolute top-0 right-0 opacity-0 group-hover:opacity-100 transition-opacity" />
-            </motion.div>
-            <span className="text-2xl font-bold bg-gradient-to-r from-yellow-500 to-yellow-600 bg-clip-text text-transparent group-hover:from-yellow-600 group-hover:to-yellow-500 transition-all">
-              HIVE
-            </span>
-          </Link>
-        ) : (
-          <Link href="/" className="mx-auto relative z-10">
-            <motion.div
-              whileHover={{ rotate: 180, scale: 1.15 }}
-              transition={{ duration: 0.5, ease: 'easeInOut' }}
-            >
-              <svg 
-                className="w-9 h-9 text-yellow-500 fill-yellow-500/20 drop-shadow-md" 
-                viewBox="0 0 24 24" 
-                xmlns="http://www.w3.org/2000/svg"
-              >
-                <path d="M12 2L20 7L20 17L12 22L4 17L4 7L12 2Z" />
-              </svg>
-            </motion.div>
-          </Link>
+  const handleLogout = async () => {
+    await signOut();
+    router.push('/login');
+  };
+
+  const NavLink = ({ item }: { item: { icon: any; label: string; href: string; exact?: boolean; match?: string[] } }) => {
+    const active = isActive(item);
+    const Icon = item.icon;
+    return (
+      <Link
+        href={item.href}
+        onClick={onCloseMobile}
+        title={isCollapsed ? item.label : undefined}
+        className={cn(
+          'group relative flex items-center gap-3 h-10 rounded-xl text-sm font-medium transition-colors',
+          isCollapsed ? 'justify-center px-0' : 'px-3',
+          active ? 'bg-ink text-paper' : 'text-ink-soft hover:text-ink hover:bg-paper-3/60'
+        )}
+      >
+        <Icon className={cn('w-[18px] h-[18px] shrink-0', active ? 'text-honey' : 'text-ink-mute group-hover:text-ink')} />
+        {!isCollapsed && <span className="truncate">{item.label}</span>}
+      </Link>
+    );
+  };
+
+  const content = (
+    <div className="h-full flex flex-col">
+      {/* Brand */}
+      <div className={cn('h-16 flex items-center border-b border-line', isCollapsed ? 'justify-center px-0' : 'px-5 justify-between')}>
+        <Link href="/" className="flex items-center gap-2.5" onClick={onCloseMobile}>
+          <HiveMark className="w-6 h-6" />
+          {!isCollapsed && <span className="display text-xl tracking-tight">HIVE</span>}
+        </Link>
+        {onCloseMobile && (
+          <button className="lg:hidden w-9 h-9 rounded-full inline-flex items-center justify-center hover:bg-paper-3/60" onClick={onCloseMobile} aria-label="Close navigation">
+            <X className="w-4 h-4" />
+          </button>
         )}
       </div>
 
-      {!isCollapsed && (
-        <div className="px-3 py-3">
-          <Link
-            href={userRole === 'super_admin' ? '/super-admin' : 
-                  userRole === 'admin' ? '/dashboard/admin' : '/dashboard/user'}
-            className="w-full"
-          >
-            <motion.button
-              className="w-full flex items-center gap-3 px-4 py-3 rounded-xl bg-gradient-to-r from-yellow-400 to-yellow-500 hover:from-yellow-500 hover:to-yellow-600 text-white font-semibold shadow-lg shadow-yellow-500/30 transition-all"
-              whileHover={{ scale: 1.02, y: -2 }}
-              whileTap={{ scale: 0.98 }}
-            >
-              <Home className="w-5 h-5" />
-              <span className="text-sm">Back to Dashboard</span>
-            </motion.button>
-          </Link>
-        </div>
-      )}
-
-      {!isCollapsed && (
-        <div className="px-3 py-4 border-b border-yellow-200">
-          <motion.button
-            className="w-full flex items-center justify-between p-3 rounded-xl bg-yellow-50 hover:bg-yellow-100 transition-all duration-200 border border-yellow-200 hover:border-yellow-300 shadow-sm"
-            onClick={() => setIsOrgMenuOpen(!isOrgMenuOpen)}
-            whileHover={{ scale: 1.01 }}
-            whileTap={{ scale: 0.98 }}
-          >
-            <div className="flex items-center gap-3 flex-1 min-w-0">
-              <div className="w-9 h-9 bg-gradient-to-br from-yellow-400 to-yellow-500 rounded-lg flex items-center justify-center flex-shrink-0 shadow-md">
-                <span className="text-white font-bold text-sm">
-                  {selectedOrg?.name?.charAt(0) || 'O'}
+      {/* Organization switcher */}
+      <div className={cn('py-3 border-b border-line', isCollapsed ? 'px-2' : 'px-3')}>
+        <button
+          className={cn(
+            'w-full flex items-center gap-3 rounded-xl border border-line bg-white hover:border-ink/30 transition-colors text-left',
+            isCollapsed ? 'justify-center p-2' : 'p-2.5'
+          )}
+          onClick={() => (isCollapsed ? onToggleCollapse?.() : setOrgMenuOpen((o) => !o))}
+          aria-expanded={orgMenuOpen}
+          title={selectedOrg?.name || 'Select organization'}
+        >
+          <span className="w-8 h-8 rounded-lg bg-honey text-ink inline-flex items-center justify-center text-sm font-bold shrink-0">
+            {selectedOrg?.name?.charAt(0).toUpperCase() || '+'}
+          </span>
+          {!isCollapsed && (
+            <>
+              <span className="flex-1 min-w-0">
+                <span className="block text-sm font-semibold truncate">{selectedOrg?.name || 'Select organization'}</span>
+                <span className="block text-2xs text-ink-mute capitalize">
+                  {selectedOrg ? selectedOrg.userRole || selectedOrg.role || 'member' : `${organizations.length} available`}
                 </span>
-              </div>
-              <div className="flex-1 min-w-0 text-left">
-                <p className="text-sm font-semibold truncate text-gray-800">{selectedOrg?.name || 'Select Organization'}</p>
-                <p className="text-xs text-gray-600 flex items-center gap-1.5 mt-0.5">
-                  {selectedOrg?.role === 'admin' ? (
-                    <>
-                      <Shield className="w-3 h-3 text-yellow-600" />
-                      <span>Admin</span>
-                    </>
-                  ) : (
-                    <>
-                      <Users className="w-3 h-3 text-yellow-600" />
-                      <span>Member</span>
-                    </>
-                  )}
-                </p>
-              </div>
-            </div>
+              </span>
+              <ChevronDown className={cn('w-4 h-4 text-ink-mute transition-transform', orgMenuOpen && 'rotate-180')} />
+            </>
+          )}
+        </button>
+
+        <AnimatePresence initial={false}>
+          {orgMenuOpen && !isCollapsed && (
             <motion.div
-              animate={{ rotate: isOrgMenuOpen ? 180 : 0 }}
-              transition={{ duration: 0.25 }}
+              initial={{ height: 0, opacity: 0 }}
+              animate={{ height: 'auto', opacity: 1 }}
+              exit={{ height: 0, opacity: 0 }}
+              transition={{ duration: 0.2 }}
+              className="overflow-hidden"
             >
-              <ChevronDown className="w-4 h-4 flex-shrink-0 text-gray-500" />
-            </motion.div>
-          </motion.button>
-
-          <AnimatePresence>
-            {isOrgMenuOpen && (
-              <motion.div
-                initial={{ height: 0, opacity: 0 }}
-                animate={{ height: 'auto', opacity: 1 }}
-                exit={{ height: 0, opacity: 0 }}
-                transition={{ duration: 0.2 }}
-                className="overflow-hidden"
-              >
-                <div className="mt-2 space-y-1 max-h-64 overflow-y-auto scrollbar-thin scrollbar-thumb-yellow-300 scrollbar-track-transparent">
-                  {organizations.map((org, idx) => (
-                    <motion.button
+              <div className="mt-2 space-y-0.5 max-h-56 overflow-y-auto scrollbar-thin">
+                {organizations.length === 0 && (
+                  <p className="px-2 py-2 text-xs text-ink-mute">You have not joined an organization yet.</p>
+                )}
+                {organizations.map((org) => {
+                  const selected = selectedOrg?.id === org.id;
+                  return (
+                    <button
                       key={org.id}
-                      className={cn(
-                        'w-full flex items-center gap-3 p-2.5 rounded-lg transition-all text-left relative overflow-hidden',
-                        selectedOrg?.id === org.id
-                          ? 'bg-gradient-to-r from-yellow-100 to-yellow-50 text-yellow-800 border border-yellow-300'
-                          : 'hover:bg-gray-50 text-gray-700 hover:text-gray-900 border border-transparent'
-                      )}
                       onClick={() => handleOrgSelect(org)}
-                      whileHover={{ x: 4, scale: 1.02 }}
-                      initial={{ opacity: 0, x: -10 }}
-                      animate={{ opacity: 1, x: 0 }}
-                      transition={{ duration: 0.2, delay: idx * 0.05 }}
+                      className={cn(
+                        'w-full flex items-center gap-2.5 px-2 py-2 rounded-lg text-left text-sm transition-colors',
+                        selected ? 'bg-paper-3/70 text-ink' : 'text-ink-soft hover:bg-paper-3/50 hover:text-ink'
+                      )}
                     >
-                      <div
-                        className={cn(
-                          'w-7 h-7 rounded-md flex items-center justify-center flex-shrink-0 shadow-sm',
-                          selectedOrg?.id === org.id
-                            ? 'bg-gradient-to-br from-yellow-400 to-yellow-500'
-                            : 'bg-gray-200'
-                        )}
-                      >
-                        <span
-                          className={cn(
-                            'text-xs font-bold',
-                            selectedOrg?.id === org.id
-                              ? 'text-white'
-                              : 'text-gray-600'
-                          )}
-                        >
-                          {org.name.charAt(0)}
-                        </span>
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <p className="text-sm font-medium truncate">{org.name}</p>
-                        <p className="text-xs text-gray-500 mt-0.5">
-                          {org.role === 'admin' ? 'Admin' : 'Member'}
-                        </p>
-                      </div>
-                    </motion.button>
-                  ))}
-                </div>
-              </motion.div>
-            )}
-          </AnimatePresence>
-        </div>
-      )}
-
-      <nav className="flex-1 px-3 py-6 overflow-y-auto scrollbar-thin scrollbar-thumb-yellow-300 scrollbar-track-transparent">
-        <div className="space-y-1.5">
-          {navItems.map((item, index) => {
-            const isActive = pathname === item.href || pathname.startsWith(item.href + '/');
-            return (
-              <motion.div
-                key={item.href}
-                initial={{ opacity: 0, x: -20 }}
-                animate={{ opacity: 1, x: 0 }}
-                transition={{ duration: 0.2, delay: index * 0.05 }}
-                onHoverStart={() => setHoveredItem(item.href)}
-                onHoverEnd={() => setHoveredItem(null)}
-              >
+                      <span className="w-6 h-6 rounded-md bg-paper-3 inline-flex items-center justify-center text-2xs font-bold">
+                        {org.name.charAt(0).toUpperCase()}
+                      </span>
+                      <span className="flex-1 truncate">{org.name}</span>
+                      {selected && <Check className="w-3.5 h-3.5 text-honey-ink" />}
+                    </button>
+                  );
+                })}
                 <Link
-                  href={item.href}
-                  className={cn(
-                    'flex items-center gap-3 px-3 py-3 rounded-xl transition-all duration-200 group relative overflow-hidden',
-                    isActive
-                      ? 'bg-gradient-to-r from-yellow-400 to-yellow-500 text-white font-semibold shadow-lg shadow-yellow-500/20'
-                      : 'text-gray-600 hover:text-gray-900 hover:bg-yellow-50',
-                    isCollapsed && 'justify-center'
-                  )}
-                  title={isCollapsed ? item.label : undefined}
+                  href="/organizations"
+                  onClick={onCloseMobile}
+                  className="flex items-center gap-2.5 px-2 py-2 rounded-lg text-sm text-ink-soft hover:bg-paper-3/50 hover:text-ink"
                 >
-                  {isActive && (
-                    <motion.div
-                      layoutId="activeTab"
-                      className="absolute inset-0 bg-gradient-to-r from-yellow-400 to-yellow-500 rounded-xl"
-                      transition={{ type: 'spring', bounce: 0.2, duration: 0.6 }}
-                    />
-                  )}
-                  <item.icon
-                    className={cn(
-                      'w-5 h-5 relative z-10 transition-transform',
-                      isActive ? 'text-white' : 'text-gray-500 group-hover:text-gray-900 group-hover:scale-110'
-                    )}
-                  />
-                  {!isCollapsed && (
-                    <span className="text-sm relative z-10">{item.label}</span>
-                  )}
-                  {!isCollapsed && hoveredItem === item.href && !isActive && (
-                    <motion.div
-                      className="ml-auto"
-                      initial={{ opacity: 0, x: -10 }}
-                      animate={{ opacity: 1, x: 0 }}
-                      exit={{ opacity: 0, x: -10 }}
-                      transition={{ duration: 0.2 }}
-                    >
-                      <div className="w-1.5 h-1.5 bg-yellow-500 rounded-full" />
-                    </motion.div>
-                  )}
+                  <span className="w-6 h-6 rounded-md border border-dashed border-line-strong inline-flex items-center justify-center">
+                    <Plus className="w-3 h-3" />
+                  </span>
+                  Join or create
                 </Link>
-              </motion.div>
-            );
-          })}
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
+
+      {/* Navigation */}
+      <nav className={cn('flex-1 overflow-y-auto scrollbar-thin py-4 space-y-6', isCollapsed ? 'px-2' : 'px-3')}>
+        <div className="space-y-1">
+          {!isCollapsed && <p className="label-mono px-3 mb-2">Workspace</p>}
+          {primary.map((item) => (
+            <NavLink key={item.href} item={item} />
+          ))}
+        </div>
+        {orgItems.length > 0 && (
+          <div className="space-y-1">
+            {!isCollapsed && <p className="label-mono px-3 mb-2 truncate">{selectedOrg?.name}</p>}
+            {orgItems.map((item) => (
+              <NavLink key={item.href} item={item} />
+            ))}
+          </div>
+        )}
+        <div className="space-y-1">
+          {!isCollapsed && <p className="label-mono px-3 mb-2">Account</p>}
+          {bottom.map((item) => (
+            <NavLink key={item.href} item={item} />
+          ))}
         </div>
       </nav>
 
-      <div className="p-3 border-t border-yellow-200 space-y-2 bg-yellow-50/50">
-        <motion.button
+      {/* Footer actions */}
+      <div className={cn('border-t border-line py-3 space-y-1', isCollapsed ? 'px-2' : 'px-3')}>
+        <button
+          onClick={handleLogout}
           className={cn(
-            'w-full flex items-center gap-3 px-3 py-2.5 rounded-xl bg-red-50 hover:bg-red-100 text-red-600 hover:text-red-700 transition-all duration-200 group border border-red-200 hover:border-red-300',
-            isCollapsed && 'justify-center'
+            'w-full flex items-center gap-3 h-10 rounded-xl text-sm font-medium text-ink-soft hover:text-red-700 hover:bg-red-50 transition-colors',
+            isCollapsed ? 'justify-center' : 'px-3'
           )}
-          onClick={onLogout}
-          whileHover={{ scale: 1.02 }}
-          whileTap={{ scale: 0.98 }}
-          title={isCollapsed ? 'Logout' : undefined}
+          title="Sign out"
         >
-          <LogOut className="w-5 h-5 group-hover:rotate-12 transition-transform" />
-          {!isCollapsed && <span className="text-sm font-medium">Logout</span>}
-        </motion.button>
-
-        <motion.button
-          className={cn(
-            'w-full flex items-center gap-3 px-3 py-2.5 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-600 hover:text-gray-900 transition-all duration-200 border border-gray-200 hover:border-gray-300',
-            isCollapsed && 'justify-center'
-          )}
+          <LogOut className="w-[18px] h-[18px]" />
+          {!isCollapsed && 'Sign out'}
+        </button>
+        <button
           onClick={onToggleCollapse}
-          whileHover={{ scale: 1.02 }}
-          whileTap={{ scale: 0.98 }}
+          className={cn(
+            'hidden lg:flex w-full items-center gap-3 h-10 rounded-xl text-sm font-medium text-ink-mute hover:text-ink hover:bg-paper-3/60 transition-colors',
+            isCollapsed ? 'justify-center' : 'px-3'
+          )}
           title={isCollapsed ? 'Expand' : 'Collapse'}
         >
-          {isCollapsed ? (
-            <ChevronsRight className="w-5 h-5" />
-          ) : (
-            <>
-              <ChevronsLeft className="w-5 h-5" />
-              <span className="text-sm font-medium">Collapse</span>
-            </>
-          )}
-        </motion.button>
+          {isCollapsed ? <ChevronsRight className="w-[18px] h-[18px]" /> : <ChevronsLeft className="w-[18px] h-[18px]" />}
+          {!isCollapsed && 'Collapse'}
+        </button>
       </div>
-    </motion.aside>
+    </div>
+  );
+
+  return (
+    <>
+      {/* Desktop */}
+      <aside
+        className={cn(
+          'hidden lg:block fixed left-0 top-0 h-screen z-40 bg-paper-2 border-r border-line transition-[width] duration-300 ease-out',
+          isCollapsed ? 'w-[72px]' : 'w-[264px]'
+        )}
+      >
+        {content}
+      </aside>
+
+      {/* Mobile drawer */}
+      <AnimatePresence>
+        {mobileOpen && (
+          <>
+            <motion.div
+              className="lg:hidden fixed inset-0 z-40 bg-ink/40"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={onCloseMobile}
+            />
+            <motion.aside
+              className="lg:hidden fixed left-0 top-0 h-screen w-[284px] max-w-[85vw] z-50 bg-paper-2 border-r border-line shadow-hive-lift"
+              initial={{ x: '-100%' }}
+              animate={{ x: 0 }}
+              exit={{ x: '-100%' }}
+              transition={{ duration: 0.3, ease: [0.2, 0.7, 0.2, 1] }}
+            >
+              {content}
+            </motion.aside>
+          </>
+        )}
+      </AnimatePresence>
+    </>
   );
 }

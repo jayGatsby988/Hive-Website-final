@@ -35,10 +35,10 @@ export default function HiveToast({
   };
 
   const colors = {
-    success: 'bg-green-500',
-    error: 'bg-red-500',
-    info: 'bg-blue-500',
-    warning: 'bg-hiveYellow',
+    success: 'bg-ink text-paper',
+    error: 'bg-red-700 text-white',
+    info: 'bg-ink text-paper',
+    warning: 'bg-honey text-ink',
   };
 
   return (

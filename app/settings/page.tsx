@@ -1,317 +1,209 @@
 'use client';
 
-import { useState } from 'react';
-import { motion } from 'framer-motion';
-import {
-  User,
-  Bell,
-  Shield,
-  Palette,
-  Globe,
-  Mail,
-  Phone,
-  Lock,
-  Save,
-} from 'lucide-react';
-import Header from '@/components/layout/Header';
-import Sidebar from '@/components/layout/Sidebar';
+import { useEffect, useState } from 'react';
+import { useSearchParams, useRouter } from 'next/navigation';
+import { Save, KeyRound, LogOut, Building2, ArrowUpRight } from 'lucide-react';
+import Link from 'next/link';
+import DashboardLayout from '@/components/layout/DashboardLayout';
 import HiveCard from '@/components/common/HiveCard';
 import HiveButton from '@/components/common/HiveButton';
 import HiveInput from '@/components/common/HiveInput';
-import { useToast } from '@/hooks/use-toast';
+import { useAuth } from '@/contexts/AuthContext';
+import { useOrganization } from '@/contexts/OrganizationContext';
+import { supabase } from '@/lib/supabase';
+
+type Notice = { kind: 'ok' | 'error'; text: string } | null;
+
+function NoticeLine({ notice }: { notice: Notice }) {
+  if (!notice) return null;
+  return (
+    <p
+      role="status"
+      className={`text-sm rounded-xl px-4 py-3 border ${
+        notice.kind === 'ok' ? 'bg-honey-soft border-honey/40 text-ink' : 'bg-red-50 border-red-200 text-red-800'
+      }`}
+    >
+      {notice.text}
+    </p>
+  );
+}
 
 export default function SettingsPage() {
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  const { toast } = useToast();
+  const { user, loading, updateProfile, signOut } = useAuth();
+  const { organizations } = useOrganization();
+  const router = useRouter();
+  const params = useSearchParams();
+  const isReset = params.get('reset') === '1';
 
-  const [profile, setProfile] = useState({
-    name: 'John Doe',
-    email: 'john.doe@example.com',
-    phone: '+1 (555) 123-4567',
-    bio: 'Passionate volunteer dedicated to making a positive impact in the community.',
-  });
+  const [profile, setProfile] = useState({ name: '', phone: '', job_title: '', bio: '' });
+  const [profileNotice, setProfileNotice] = useState<Notice>(null);
+  const [savingProfile, setSavingProfile] = useState(false);
 
-  const [notifications, setNotifications] = useState({
-    emailNotifications: true,
-    pushNotifications: true,
-    eventReminders: true,
-    weeklyDigest: false,
-  });
+  const [password, setPassword] = useState('');
+  const [confirm, setConfirm] = useState('');
+  const [passwordNotice, setPasswordNotice] = useState<Notice>(null);
+  const [savingPassword, setSavingPassword] = useState(false);
 
-  const handleSaveProfile = () => {
-    toast({
-      title: 'Profile Updated',
-      description: 'Your profile has been successfully updated.',
-    });
+  useEffect(() => {
+    if (user) {
+      setProfile({
+        name: user.name || '',
+        phone: user.phone || '',
+        job_title: user.job_title || '',
+        bio: user.bio || '',
+      });
+    }
+  }, [user]);
+
+  useEffect(() => {
+    if (!loading && !user && !isReset) router.replace('/login');
+  }, [loading, user, isReset, router]);
+
+  useEffect(() => {
+    if (isReset) document.getElementById('password')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }, [isReset]);
+
+  const saveProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setProfileNotice(null);
+    setSavingProfile(true);
+    const { error } = await updateProfile({
+      name: profile.name.trim(),
+      phone: profile.phone.trim() || undefined,
+      job_title: profile.job_title.trim() || undefined,
+      bio: profile.bio.trim() || undefined,
+    } as any);
+    setSavingProfile(false);
+    setProfileNotice(error ? { kind: 'error', text: (error as any).message || 'Could not save your profile.' } : { kind: 'ok', text: 'Profile saved.' });
   };
 
-  const handleSaveNotifications = () => {
-    toast({
-      title: 'Notifications Updated',
-      description: 'Your notification preferences have been saved.',
-    });
+  const savePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPasswordNotice(null);
+    if (password.length < 8) return setPasswordNotice({ kind: 'error', text: 'Use at least 8 characters.' });
+    if (password !== confirm) return setPasswordNotice({ kind: 'error', text: 'The two passwords do not match.' });
+    setSavingPassword(true);
+    const { error } = await supabase.auth.updateUser({ password });
+    setSavingPassword(false);
+    if (error) return setPasswordNotice({ kind: 'error', text: error.message });
+    setPassword('');
+    setConfirm('');
+    setPasswordNotice({ kind: 'ok', text: 'Password updated. You are signed in with it now.' });
+    if (isReset) router.replace('/settings');
   };
+
+  const signOutEverywhere = async () => {
+    await supabase.auth.signOut({ scope: 'global' } as any).catch(() => signOut());
+    router.push('/login');
+  };
+
+  if (loading) {
+    return (
+      <DashboardLayout title="Settings">
+        <div className="flex items-center justify-center min-h-[40vh]">
+          <span className="spinner" />
+        </div>
+      </DashboardLayout>
+    );
+  }
 
   return (
-    <div className="min-h-screen bg-hiveGray-light">
-      <Sidebar
-        userRole="user"
-        isCollapsed={sidebarCollapsed}
-        onToggleCollapse={() => setSidebarCollapsed(!sidebarCollapsed)}
-      />
-      <Header
-        withSidebar
-      />
+    <DashboardLayout title="Settings">
+      <div className="grid lg:grid-cols-12 gap-8">
+        <div className="lg:col-span-4">
+          <p className="label-mono">Account</p>
+          <h2 className="display text-3xl mt-2">{user?.name || 'Your account'}</h2>
+          <p className="mt-2 text-sm text-ink-mute break-all">{user?.email}</p>
+          <p className="mt-1 label-mono capitalize">{user?.role?.replace('_', ' ')}</p>
 
-      <motion.div
-        className="pt-24 pb-12 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto transition-all duration-300"
-        style={{ marginLeft: sidebarCollapsed ? '80px' : '256px' }}
-        initial={{ opacity: 0 }}
-        animate={{ opacity: 1 }}
-        transition={{ duration: 0.6 }}
-      >
-        <div className="mb-8">
-          <h1 className="text-4xl font-bold text-hiveGray-dark mb-2">Settings</h1>
-          <p className="text-lg text-hiveGray">
-            Manage your account settings and preferences
-          </p>
+          <div className="mt-8">
+            <p className="label-mono mb-3">Organizations</p>
+            <ul className="space-y-2">
+              {organizations.length === 0 && <li className="text-sm text-ink-mute">You have not joined one yet.</li>}
+              {organizations.map((o) => (
+                <li key={o.id}>
+                  <Link href={`/organizations/${o.id}`} className="group flex items-center gap-3 text-sm">
+                    <span className="w-7 h-7 rounded-md bg-paper-3 inline-flex items-center justify-center text-2xs font-bold">{o.name.charAt(0)}</span>
+                    <span className="flex-1 truncate">{o.name}</span>
+                    <span className="text-2xs text-ink-mute capitalize">{o.userRole}</span>
+                    <ArrowUpRight className="w-3.5 h-3.5 text-ink-mute group-hover:text-ink" />
+                  </Link>
+                </li>
+              ))}
+            </ul>
+            <Link href="/organizations" className="mt-4 inline-flex items-center gap-1.5 text-sm font-semibold border-b border-ink/30 hover:border-ink pb-0.5">
+              <Building2 className="w-4 h-4" /> Join or create an organization
+            </Link>
+          </div>
         </div>
 
-        <div className="space-y-6">
-          <motion.div
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.6, delay: 0.1 }}
-          >
-            <HiveCard>
-              <div className="flex items-center gap-3 mb-6">
-                <div className="w-10 h-10 bg-hiveYellow/20 rounded-lg flex items-center justify-center">
-                  <User className="w-5 h-5 text-hiveYellow" />
-                </div>
-                <div>
-                  <h2 className="text-2xl font-bold text-hiveGray-dark">
-                    Profile Information
-                  </h2>
-                  <p className="text-sm text-hiveGray">
-                    Update your personal details
-                  </p>
-                </div>
+        <div className="lg:col-span-8 space-y-6">
+          <HiveCard>
+            <form onSubmit={saveProfile} className="space-y-5">
+              <div>
+                <h3 className="display text-2xl">Profile</h3>
+                <p className="text-sm text-ink-mute mt-1">What organizers and members see.</p>
               </div>
-
-              <div className="space-y-4">
-                <div>
-                  <label className="block text-sm font-medium text-hiveGray-dark mb-2">
-                    Full Name
-                  </label>
-                  <HiveInput
-                    value={profile.name}
-                    onChange={(e) =>
-                      setProfile({ ...profile, name: e.target.value })
-                    }
-                    placeholder="Enter your name"
-                  />
-                </div>
-
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-sm font-medium text-hiveGray-dark mb-2">
-                      Email Address
-                    </label>
-                    <HiveInput
-                      type="email"
-                      value={profile.email}
-                      onChange={(e) =>
-                        setProfile({ ...profile, email: e.target.value })
-                      }
-                      placeholder="your.email@example.com"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-sm font-medium text-hiveGray-dark mb-2">
-                      Phone Number
-                    </label>
-                    <HiveInput
-                      value={profile.phone}
-                      onChange={(e) =>
-                        setProfile({ ...profile, phone: e.target.value })
-                      }
-                      placeholder="+1 (555) 123-4567"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-sm font-medium text-hiveGray-dark mb-2">
-                    Bio
-                  </label>
-                  <textarea
-                    className="w-full px-4 py-2 border border-hiveGray-light rounded-lg focus:ring-2 focus:ring-hiveYellow focus:border-transparent transition-all resize-none"
-                    rows={4}
-                    value={profile.bio}
-                    onChange={(e) =>
-                      setProfile({ ...profile, bio: e.target.value })
-                    }
-                    placeholder="Tell us about yourself..."
-                  />
-                </div>
-
-                <div className="flex justify-end">
-                  <HiveButton onClick={handleSaveProfile}>
-                    <Save className="w-4 h-4" />
-                    Save Profile
-                  </HiveButton>
-                </div>
+              <HiveInput label="Full name" value={profile.name} onChange={(e) => setProfile({ ...profile, name: e.target.value })} required />
+              <div className="grid sm:grid-cols-2 gap-4">
+                <HiveInput label="Phone" type="tel" placeholder="Optional" value={profile.phone} onChange={(e) => setProfile({ ...profile, phone: e.target.value })} />
+                <HiveInput label="Title or grade" placeholder="e.g. Junior, Treasurer" value={profile.job_title} onChange={(e) => setProfile({ ...profile, job_title: e.target.value })} />
               </div>
-            </HiveCard>
-          </motion.div>
-
-          <motion.div
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.6, delay: 0.2 }}
-          >
-            <HiveCard>
-              <div className="flex items-center gap-3 mb-6">
-                <div className="w-10 h-10 bg-hiveYellow/20 rounded-lg flex items-center justify-center">
-                  <Bell className="w-5 h-5 text-hiveYellow" />
-                </div>
-                <div>
-                  <h2 className="text-2xl font-bold text-hiveGray-dark">
-                    Notifications
-                  </h2>
-                  <p className="text-sm text-hiveGray">
-                    Manage how you receive updates
-                  </p>
-                </div>
+              <div>
+                <label htmlFor="bio" className="label-mono block mb-2">Bio</label>
+                <textarea
+                  id="bio"
+                  rows={3}
+                  className="w-full px-4 py-3 rounded-xl bg-white text-ink text-sm border border-line-strong placeholder:text-ink-mute focus:outline-none focus:border-ink focus:shadow-hive-glow resize-none"
+                  placeholder="A line about you"
+                  value={profile.bio}
+                  onChange={(e) => setProfile({ ...profile, bio: e.target.value })}
+                />
               </div>
-
-              <div className="space-y-4">
-                {[
-                  {
-                    key: 'emailNotifications',
-                    label: 'Email Notifications',
-                    description: 'Receive updates via email',
-                  },
-                  {
-                    key: 'pushNotifications',
-                    label: 'Push Notifications',
-                    description: 'Get instant alerts on your device',
-                  },
-                  {
-                    key: 'eventReminders',
-                    label: 'Event Reminders',
-                    description: 'Reminders for upcoming events',
-                  },
-                  {
-                    key: 'weeklyDigest',
-                    label: 'Weekly Digest',
-                    description: 'Summary of your activity each week',
-                  },
-                ].map((item) => (
-                  <div
-                    key={item.key}
-                    className="flex items-center justify-between p-4 rounded-lg hover:bg-hiveGray-light/50 transition-colors"
-                  >
-                    <div>
-                      <p className="font-medium text-hiveGray-dark">
-                        {item.label}
-                      </p>
-                      <p className="text-sm text-hiveGray">{item.description}</p>
-                    </div>
-                    <label className="relative inline-flex items-center cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={
-                          notifications[item.key as keyof typeof notifications]
-                        }
-                        onChange={(e) =>
-                          setNotifications({
-                            ...notifications,
-                            [item.key]: e.target.checked,
-                          })
-                        }
-                        className="sr-only peer"
-                      />
-                      <div className="w-11 h-6 bg-hiveGray-light rounded-full peer peer-checked:bg-hiveYellow peer-focus:ring-4 peer-focus:ring-hiveYellow/20 transition-all">
-                        <div className="w-4 h-4 bg-white rounded-full shadow-md transform transition-transform peer-checked:translate-x-6 translate-x-1 translate-y-1" />
-                      </div>
-                    </label>
-                  </div>
-                ))}
-
-                <div className="flex justify-end pt-4">
-                  <HiveButton onClick={handleSaveNotifications}>
-                    <Save className="w-4 h-4" />
-                    Save Preferences
-                  </HiveButton>
-                </div>
+              <HiveInput label="Email" value={user?.email || ''} disabled hint="Email changes are handled by your organization administrator for now." />
+              <NoticeLine notice={profileNotice} />
+              <div className="flex justify-end">
+                <HiveButton type="submit" variant="secondary" loading={savingProfile}>
+                  <Save className="w-4 h-4" /> Save profile
+                </HiveButton>
               </div>
-            </HiveCard>
-          </motion.div>
+            </form>
+          </HiveCard>
 
-          <motion.div
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.6, delay: 0.3 }}
-          >
-            <HiveCard>
-              <div className="flex items-center gap-3 mb-6">
-                <div className="w-10 h-10 bg-hiveYellow/20 rounded-lg flex items-center justify-center">
-                  <Lock className="w-5 h-5 text-hiveYellow" />
-                </div>
-                <div>
-                  <h2 className="text-2xl font-bold text-hiveGray-dark">
-                    Security
-                  </h2>
-                  <p className="text-sm text-hiveGray">
-                    Update your password and security settings
-                  </p>
-                </div>
+          <HiveCard delay={0.05}>
+            <form id="password" onSubmit={savePassword} className="space-y-5 scroll-mt-28">
+              <div>
+                <h3 className="display text-2xl">{isReset ? 'Choose a new password' : 'Password'}</h3>
+                <p className="text-sm text-ink-mute mt-1">
+                  {isReset ? 'You followed a reset link. Pick a new password below.' : 'At least 8 characters. You stay signed in on this device.'}
+                </p>
               </div>
-
-              <div className="space-y-4">
-                <div>
-                  <label className="block text-sm font-medium text-hiveGray-dark mb-2">
-                    Current Password
-                  </label>
-                  <HiveInput
-                    type="password"
-                    placeholder="Enter current password"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-sm font-medium text-hiveGray-dark mb-2">
-                    New Password
-                  </label>
-                  <HiveInput
-                    type="password"
-                    placeholder="Enter new password"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-sm font-medium text-hiveGray-dark mb-2">
-                    Confirm New Password
-                  </label>
-                  <HiveInput
-                    type="password"
-                    placeholder="Confirm new password"
-                  />
-                </div>
-
-                <div className="flex justify-end pt-4">
-                  <HiveButton>
-                    <Shield className="w-4 h-4" />
-                    Update Password
-                  </HiveButton>
-                </div>
+              <div className="grid sm:grid-cols-2 gap-4">
+                <HiveInput label="New password" type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} />
+                <HiveInput label="Confirm" type="password" autoComplete="new-password" value={confirm} onChange={(e) => setConfirm(e.target.value)} />
               </div>
-            </HiveCard>
-          </motion.div>
+              <NoticeLine notice={passwordNotice} />
+              <div className="flex justify-end">
+                <HiveButton type="submit" variant="secondary" loading={savingPassword}>
+                  <KeyRound className="w-4 h-4" /> Update password
+                </HiveButton>
+              </div>
+            </form>
+          </HiveCard>
+
+          <HiveCard delay={0.1}>
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div>
+                <h3 className="display text-2xl">Sessions</h3>
+                <p className="text-sm text-ink-mute mt-1">Sign out of HIVE on every device, including this one.</p>
+              </div>
+              <HiveButton variant="danger" onClick={signOutEverywhere}>
+                <LogOut className="w-4 h-4" /> Sign out everywhere
+              </HiveButton>
+            </div>
+          </HiveCard>
         </div>
-      </motion.div>
-    </div>
+      </div>
+    </DashboardLayout>
   );
 }

@@ -2,37 +2,14 @@
 
 import React, { useState, useEffect, useCallback } from 'react'
 import { motion } from 'framer-motion'
+import Link from 'next/link'
+import { Users, Search, Shield, Clock, UserCheck, Download, RefreshCw, Trash2 } from 'lucide-react'
 import { useAuth } from '@/contexts/AuthContext'
 import { useOrganization } from '@/contexts/OrganizationContext'
-import { ProtectedRoute } from '@/components/common/ProtectedRoute'
-import { organizationService, userService, eventService, roleService } from '@/lib/services'
+import { organizationService, userService, roleService } from '@/lib/services'
 import { supabase } from '@/lib/supabase'
 import { OrganizationMember } from '@/lib/types'
-import {
-  Users,
-  Search,
-  Filter, 
-  MoreVertical,
-  UserPlus,
-  UserMinus,
-  Shield,
-  Crown,
-  Mail,
-  Phone,
-  Calendar,
-  Award,
-  Activity,
-  AlertCircle,
-  CheckCircle,
-  XCircle,
-  Edit,
-  Trash2,
-  Eye,
-  Download,
-  Upload,
-  RefreshCw
-} from 'lucide-react'
-import HiveCard from '@/components/common/HiveCard'
+import StatCard from '@/components/dashboard/StatCard'
 import HiveButton from '@/components/common/HiveButton'
 import HiveInput from '@/components/common/HiveInput'
 
@@ -48,7 +25,7 @@ interface Member extends OrganizationMember {
   volunteer_hours?: number
   events_attended?: number
   last_active?: string
-  roles?: string[] // Array of role names from user_organization_roles
+  roles?: string[] // Role names from user_organization_roles
 }
 
 interface MemberFilters {
@@ -59,37 +36,52 @@ interface MemberFilters {
   sortOrder: 'asc' | 'desc'
 }
 
+type Notice = { kind: 'ok' | 'error'; text: string } | null
+
+const selectClass =
+  'h-11 px-4 rounded-xl bg-white text-ink text-sm border border-line-strong transition-[border-color,box-shadow] duration-200 focus:outline-none focus:border-ink focus:shadow-hive-glow'
+
+const csvCell = (value: string | number) => `"${String(value).replace(/"/g, '""')}"`
+
 export default function MembersPageClient() {
   const { user } = useAuth()
   const { selectedOrg, isAdmin, canManageMembers } = useOrganization()
   const [members, setMembers] = useState<Member[]>([])
   const [filteredMembers, setFilteredMembers] = useState<Member[]>([])
   const [loading, setLoading] = useState(true)
+  const [notice, setNotice] = useState<Notice>(null)
+  const [busyIds, setBusyIds] = useState<Set<string>>(new Set())
+  const [bulkBusy, setBulkBusy] = useState(false)
   const [selectedMembers, setSelectedMembers] = useState<Set<string>>(new Set())
   const [filters, setFilters] = useState<MemberFilters>({
     search: '',
     role: 'all',
     status: 'all',
     sortBy: 'joined_at',
-    sortOrder: 'desc'
+    sortOrder: 'desc',
   })
-  const [showBulkActions, setShowBulkActions] = useState(false)
+
+  const markBusy = (id: string, on: boolean) =>
+    setBusyIds((prev) => {
+      const next = new Set(prev)
+      if (on) next.add(id)
+      else next.delete(id)
+      return next
+    })
 
   const loadMembers = useCallback(async () => {
     if (!selectedOrg) return
 
     try {
       setLoading(true)
-      
-      // Fetch members directly from Supabase
-      // Try with join first, then fallback to separate query if join fails
+
+      // Try with join first, then fall back to a plain query if the join is blocked
       let membersData: any[] = []
-      let membersError: any = null
-      
-      // First try with join
+
       const { data: joinedData, error: joinError } = await supabase
         .from('organization_members')
-        .select(`
+        .select(
+          `
           id,
           organization_id,
           user_id,
@@ -104,103 +96,78 @@ export default function MembersPageClient() {
             phone,
             created_at
           )
-        `)
+        `
+        )
         .eq('organization_id', selectedOrg.id)
         .order('joined_at', { ascending: false })
 
       if (joinError) {
         console.warn('Join query failed, trying separate query:', joinError)
-        // Fallback: fetch members without join
         const { data: membersOnly, error: membersOnlyError } = await supabase
           .from('organization_members')
           .select('id, organization_id, user_id, role, joined_at, is_active')
           .eq('organization_id', selectedOrg.id)
           .order('joined_at', { ascending: false })
-        
-        if (membersOnlyError) {
-          console.error('Error fetching members:', membersOnlyError)
-          throw membersOnlyError
-        }
+
+        if (membersOnlyError) throw membersOnlyError
         membersData = membersOnly || []
-        membersError = membersOnlyError
       } else {
         membersData = joinedData || []
       }
 
       if (!membersData || membersData.length === 0) {
-        console.log('No members found for organization:', selectedOrg.id)
         setMembers([])
         setLoading(false)
         return
       }
 
-      console.log('Found members:', membersData.length, membersData)
-
-      // Get volunteer hours for all members
       let volunteerHours: any[] = []
       try {
-        const hoursData = await userService.getVolunteerHours(selectedOrg.id)
-        volunteerHours = hoursData || []
+        volunteerHours = (await userService.getVolunteerHours(selectedOrg.id)) || []
       } catch (error) {
         console.error('Error fetching volunteer hours:', error)
       }
 
-      // Enhance members with stats
       const enhancedMembers: Member[] = await Promise.all(
         membersData.map(async (member: any) => {
-          // User data might be in member.users (array) or member.users (object)
-          let userData = null
+          let userData: any = null
           if (member.users) {
-            // Handle array response
             if (Array.isArray(member.users) && member.users.length > 0) {
               userData = member.users[0]
             } else if (typeof member.users === 'object') {
               userData = member.users
             }
           }
-          
-          // If user data not found, fetch it separately
+
           if (!userData && member.user_id) {
             try {
               const { data: fetchedUser } = await supabase
                 .from('users')
                 .select('id, name, email, avatar_url, phone, created_at')
                 .eq('id', member.user_id)
-                .single()
+                .maybeSingle()
               userData = fetchedUser
             } catch (error) {
               console.error('Error fetching user data:', error)
             }
           }
-          
-          // Calculate volunteer hours for this member
-          const memberHours = volunteerHours
-            .filter(hours => hours.user_id === member.user_id)
-            .reduce((sum, hours) => sum + hours.hours, 0)
 
-          // Get events attended count from event_attendees
+          const memberHours = volunteerHours
+            .filter((hours) => hours.user_id === member.user_id)
+            .reduce((sum, hours) => sum + Number(hours.hours || 0), 0)
+
           let attendedCount = 0
           try {
-            const { data: eventsAttended } = await supabase
-              .from('event_attendees')
-              .select('event_id')
-              .eq('user_id', member.user_id)
-            
+            const { data: eventsAttended } = await supabase.from('event_attendees').select('event_id').eq('user_id', member.user_id)
             if (eventsAttended && eventsAttended.length > 0) {
-              // Get events that belong to this organization
               const eventIds = eventsAttended.map((ea: any) => ea.event_id)
-              const { data: orgEvents } = await supabase
-                .from('events')
-                .select('id')
-                .in('id', eventIds)
-                .eq('organization_id', selectedOrg.id)
+              const { data: orgEvents } = await supabase.from('events').select('id').in('id', eventIds).eq('organization_id', selectedOrg.id)
               attendedCount = orgEvents?.length || 0
             }
           } catch (error) {
             console.error('Error fetching events attended:', error)
           }
 
-          // Get user's roles from user_organization_roles
           let userRoles: string[] = []
           try {
             const rolesData = await roleService.getUserRoles(member.user_id, selectedOrg.id)
@@ -213,35 +180,37 @@ export default function MembersPageClient() {
             id: member.id,
             organization_id: member.organization_id,
             user_id: member.user_id,
-            role: member.role, // Keep the organization_members role (admin/member)
+            role: member.role,
             joined_at: member.joined_at,
             is_active: member.is_active !== undefined ? member.is_active : true,
-            user: userData ? {
-              id: userData.id,
-              name: userData.name || 'Unknown User',
-              email: userData.email || '',
-              avatar_url: userData.avatar_url,
-              phone: userData.phone,
-              created_at: userData.created_at || new Date().toISOString()
-            } : {
-              id: member.user_id,
-              name: 'Unknown User',
-              email: '',
-              created_at: new Date().toISOString()
-            },
-            volunteer_hours: memberHours,
+            user: userData
+              ? {
+                  id: userData.id,
+                  name: userData.name || 'Member',
+                  email: userData.email || '',
+                  avatar_url: userData.avatar_url,
+                  phone: userData.phone,
+                  created_at: userData.created_at || new Date().toISOString(),
+                }
+              : {
+                  id: member.user_id,
+                  name: 'Member',
+                  email: '',
+                  created_at: new Date().toISOString(),
+                },
+            volunteer_hours: Math.round(memberHours * 10) / 10,
             events_attended: attendedCount,
             last_active: member.joined_at,
-            roles: userRoles // Add the actual role names
+            roles: userRoles,
           }
         })
       )
 
-      console.log('Loaded members:', enhancedMembers.length, enhancedMembers)
       setMembers(enhancedMembers)
-    } catch (error) {
+    } catch (error: any) {
       console.error('Error loading members:', error)
       setMembers([])
+      setNotice({ kind: 'error', text: error?.message || 'Could not load members.' })
     } finally {
       setLoading(false)
     }
@@ -250,28 +219,21 @@ export default function MembersPageClient() {
   const applyFilters = useCallback(() => {
     let filtered = [...members]
 
-    // Search filter
     if (filters.search) {
       const searchLower = filters.search.toLowerCase()
-      filtered = filtered.filter(member => 
-        member.user?.name?.toLowerCase().includes(searchLower) ||
-        member.user?.email?.toLowerCase().includes(searchLower)
+      filtered = filtered.filter(
+        (member) => member.user?.name?.toLowerCase().includes(searchLower) || member.user?.email?.toLowerCase().includes(searchLower)
       )
     }
 
-    // Role filter
     if (filters.role !== 'all') {
-      filtered = filtered.filter(member => member.role === filters.role)
+      filtered = filtered.filter((member) => member.role === filters.role)
     }
 
-    // Status filter
     if (filters.status !== 'all') {
-      filtered = filtered.filter(member => 
-        filters.status === 'active' ? member.is_active : !member.is_active
-      )
+      filtered = filtered.filter((member) => (filters.status === 'active' ? member.is_active : !member.is_active))
     }
 
-    // Sort
     filtered.sort((a, b) => {
       let aValue: any, bValue: any
 
@@ -298,9 +260,8 @@ export default function MembersPageClient() {
 
       if (filters.sortOrder === 'asc') {
         return aValue > bValue ? 1 : -1
-      } else {
-        return aValue < bValue ? 1 : -1
       }
+      return aValue < bValue ? 1 : -1
     })
     setFilteredMembers(filtered)
   }, [members, filters])
@@ -308,7 +269,9 @@ export default function MembersPageClient() {
   useEffect(() => {
     if (selectedOrg && isAdmin) {
       loadMembers()
-  }
+    } else {
+      setLoading(false)
+    }
   }, [selectedOrg, isAdmin, loadMembers])
 
   useEffect(() => {
@@ -317,501 +280,384 @@ export default function MembersPageClient() {
 
   const handleRoleChange = async (memberId: string, newRole: 'admin' | 'member' | 'moderator') => {
     if (!selectedOrg) return
-
     try {
-      // Update member role in database
+      markBusy(memberId, true)
+      setNotice(null)
       await organizationService.updateMemberRole(selectedOrg.id, memberId, newRole)
-      
-      // Update local state
-      setMembers(prev => prev.map(member => 
-        member.id === memberId ? { ...member, role: newRole } : member
-      ))
-    } catch (error) {
+      setMembers((prev) => prev.map((member) => (member.id === memberId ? { ...member, role: newRole } : member)))
+    } catch (error: any) {
       console.error('Error updating member role:', error)
-      alert('Failed to update member role')
+      setNotice({ kind: 'error', text: error?.message || 'Could not change that role.' })
+    } finally {
+      markBusy(memberId, false)
     }
   }
 
   const handleMemberStatus = async (memberId: string, isActive: boolean) => {
     if (!selectedOrg) return
-
     try {
+      markBusy(memberId, true)
+      setNotice(null)
       await organizationService.updateMemberStatus(selectedOrg.id, memberId, isActive)
-      
-      setMembers(prev => prev.map(member => 
-        member.id === memberId ? { ...member, is_active: isActive } : member
-      ))
-    } catch (error) {
+      setMembers((prev) => prev.map((member) => (member.id === memberId ? { ...member, is_active: isActive } : member)))
+    } catch (error: any) {
       console.error('Error updating member status:', error)
-      alert('Failed to update member status')
+      setNotice({ kind: 'error', text: error?.message || 'Could not update that member.' })
+    } finally {
+      markBusy(memberId, false)
+    }
+  }
+
+  const handleRemoveMember = async (member: Member) => {
+    if (!selectedOrg || !canManageMembers) return
+    if (!confirm(`Remove ${member.user?.name || 'this member'} from ${selectedOrg.name}? They can rejoin with the join code.`)) return
+    try {
+      markBusy(member.id, true)
+      setNotice(null)
+      await organizationService.removeMember(selectedOrg.id, member.id)
+      setMembers((prev) => prev.filter((m) => m.id !== member.id))
+      setSelectedMembers((prev) => {
+        const next = new Set(prev)
+        next.delete(member.id)
+        return next
+      })
+      setNotice({ kind: 'ok', text: `${member.user?.name || 'The member'} was removed.` })
+    } catch (error: any) {
+      console.error('Error removing member:', error)
+      setNotice({ kind: 'error', text: error?.message || 'Could not remove that member.' })
+    } finally {
+      markBusy(member.id, false)
     }
   }
 
   const handleBulkAction = async (action: 'activate' | 'deactivate' | 'remove') => {
     if (!selectedOrg || selectedMembers.size === 0) return
+    if (action === 'remove' && !confirm(`Remove ${selectedMembers.size} member${selectedMembers.size === 1 ? '' : 's'} from ${selectedOrg.name}?`)) return
 
     try {
+      setBulkBusy(true)
+      setNotice(null)
       const memberIds = Array.from(selectedMembers)
-      
+
       switch (action) {
         case 'activate':
-          await Promise.all(
-            memberIds.map(id => organizationService.updateMemberStatus(selectedOrg.id, id, true))
-          )
+          await Promise.all(memberIds.map((id) => organizationService.updateMemberStatus(selectedOrg.id, id, true)))
           break
         case 'deactivate':
-          await Promise.all(
-            memberIds.map(id => organizationService.updateMemberStatus(selectedOrg.id, id, false))
-          )
+          await Promise.all(memberIds.map((id) => organizationService.updateMemberStatus(selectedOrg.id, id, false)))
           break
         case 'remove':
-          await Promise.all(
-            memberIds.map(id => organizationService.removeMember(selectedOrg.id, id))
-          )
+          await Promise.all(memberIds.map((id) => organizationService.removeMember(selectedOrg.id, id)))
           break
       }
 
-      // Refresh members list
       await loadMembers()
       setSelectedMembers(new Set())
-      setShowBulkActions(false)
-    } catch (error) {
+      setNotice({
+        kind: 'ok',
+        text: `${memberIds.length} member${memberIds.length === 1 ? '' : 's'} ${action === 'remove' ? 'removed' : action === 'activate' ? 'activated' : 'deactivated'}.`,
+      })
+    } catch (error: any) {
       console.error('Error performing bulk action:', error)
-      alert('Failed to perform bulk action')
+      setNotice({ kind: 'error', text: error?.message || 'The bulk action did not finish. Refresh to see the current state.' })
+    } finally {
+      setBulkBusy(false)
     }
   }
 
   const exportMembers = () => {
-    const csvData = filteredMembers.map(member => ({
-      Name: member.user?.name || '',
-      Email: member.user?.email || '',
-      Role: member.role,
-      Status: member.is_active ? 'Active' : 'Inactive',
-      'Joined Date': new Date(member.joined_at).toLocaleDateString(),
-      'Volunteer Hours': member.volunteer_hours || 0,
-      'Events Attended': member.events_attended || 0
-    }))
+    if (filteredMembers.length === 0) return
+    const header = ['Name', 'Email', 'Role', 'Roles', 'Status', 'Joined', 'Volunteer hours', 'Events attended']
+    const rows = filteredMembers.map((member) => [
+      member.user?.name || '',
+      member.user?.email || '',
+      member.role,
+      (member.roles || []).join('; '),
+      member.is_active ? 'Active' : 'Inactive',
+      new Date(member.joined_at).toLocaleDateString(),
+      member.volunteer_hours || 0,
+      member.events_attended || 0,
+    ])
 
-    const csv = [
-      Object.keys(csvData[0]).join(','),
-      ...csvData.map(row => Object.values(row).join(','))
-    ].join('\n')
-
-    const blob = new Blob([csv], { type: 'text/csv' })
+    const csv = [header, ...rows].map((cols) => cols.map(csvCell).join(',')).join('\n')
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' })
     const url = window.URL.createObjectURL(blob)
     const a = document.createElement('a')
     a.href = url
-    a.download = `members-${selectedOrg?.name}-${new Date().toISOString().split('T')[0]}.csv`
+    a.download = `members-${(selectedOrg?.name || 'organization').replace(/\s+/g, '-').toLowerCase()}-${new Date().toISOString().split('T')[0]}.csv`
     a.click()
     window.URL.revokeObjectURL(url)
   }
 
   if (!isAdmin) {
     return (
-      <ProtectedRoute requireAdmin={true}>
-        <div>Access denied</div>
-      </ProtectedRoute>
+      <div className="max-w-md">
+        <p className="label-mono">{selectedOrg?.name} · Members</p>
+        <h2 className="display text-3xl mt-2">Only organizers can manage members</h2>
+        <p className="mt-3 text-ink-soft">You can still see who is attending each event from the events page.</p>
+        {selectedOrg && (
+          <Link href={`/organizations/${selectedOrg.id}/events`} className="mt-6 inline-flex h-11 px-5 rounded-full bg-ink text-paper text-sm font-semibold items-center">
+            Go to events
+          </Link>
+        )}
+      </div>
     )
   }
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-gradient-to-br from-blue-50 via-white to-purple-50 flex items-center justify-center">
-        <motion.div
-          initial={{ opacity: 0, scale: 0.8 }}
-          animate={{ opacity: 1, scale: 1 }}
-          className="text-center"
-        >
-          <div className="w-16 h-16 border-4 border-blue-200 border-t-blue-600 rounded-full animate-spin mx-auto mb-4"></div>
-          <p className="text-gray-600 font-semibold">Loading members...</p>
-        </motion.div>
+      <div className="flex items-center justify-center min-h-[40vh] text-sm text-ink-mute gap-3">
+        <span className="spinner" /> Loading members…
       </div>
     )
   }
 
+  const totalHours = Math.round(members.reduce((sum, m) => sum + (m.volunteer_hours || 0), 0) * 10) / 10
+  const allSelected = selectedMembers.size === filteredMembers.length && filteredMembers.length > 0
+
   return (
-    <div className="min-h-screen bg-gradient-to-br from-blue-50 via-white to-purple-50">
-      <div className="container mx-auto px-4 py-8">
-        {/* Header */}
-        <motion.div
-          initial={{ opacity: 0, y: -20 }}
-          animate={{ opacity: 1, y: 0 }}
-          className="mb-8"
-        >
-      <div className="flex items-center justify-between">
+    <div className="space-y-8">
+      <motion.div
+        initial={{ opacity: 0, y: 12 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.5 }}
+        className="flex flex-col sm:flex-row sm:items-end justify-between gap-4"
+      >
         <div>
-              <h1 className="text-4xl font-bold bg-gradient-to-r from-blue-600 to-purple-600 bg-clip-text text-transparent">
-                Member Management
-              </h1>
-              <p className="text-gray-600 mt-2">
-                Manage {selectedOrg?.name} organization members
-              </p>
+          <p className="label-mono">{selectedOrg?.name} · Members</p>
+          <h2 className="display text-3xl sm:text-4xl mt-2">Members</h2>
+          <p className="mt-2 text-ink-soft">Everyone who joined with your code. Change organizer access, pause members, or export the list.</p>
         </div>
-            <div className="flex items-center gap-3">
-              <HiveButton
-                variant="secondary"
-                onClick={exportMembers}
-                className="flex items-center gap-2"
-              >
-                <Download className="w-4 h-4" />
-                Export CSV
-              </HiveButton>
-              <HiveButton
-                variant="primary"
-                onClick={loadMembers}
-                className="flex items-center gap-2"
-              >
-                <RefreshCw className="w-4 h-4" />
-                Refresh
-              </HiveButton>
+        <div className="flex items-center gap-2">
+          <HiveButton variant="ghost" size="sm" onClick={loadMembers}>
+            <RefreshCw className="w-4 h-4" /> Refresh
+          </HiveButton>
+          <HiveButton variant="outline" size="sm" onClick={exportMembers} disabled={filteredMembers.length === 0}>
+            <Download className="w-4 h-4" /> Export CSV
+          </HiveButton>
+        </div>
+      </motion.div>
+
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <StatCard title="Members" value={members.length} icon={Users} note={`${members.filter((m) => m.is_active).length} active`} />
+        <StatCard title="Organizers" value={members.filter((m) => m.role === 'admin' || m.role === 'moderator').length} icon={Shield} note="Admins and moderators" delay={0.05} />
+        <StatCard title="Active" value={members.filter((m) => m.is_active).length} icon={UserCheck} note={`${members.filter((m) => !m.is_active).length} paused`} delay={0.1} />
+        <StatCard title="Volunteer hours" value={totalHours} icon={Clock} note="Recorded across all events" delay={0.15} />
       </div>
+
+      {notice && (
+        <p
+          role={notice.kind === 'error' ? 'alert' : 'status'}
+          className={`text-sm rounded-xl px-4 py-3 border ${notice.kind === 'ok' ? 'bg-honey-soft border-honey/40 text-ink' : 'bg-red-50 border-red-200 text-red-800'}`}
+        >
+          {notice.text}
+        </p>
+      )}
+
+      <div className="flex flex-col lg:flex-row gap-3">
+        <div className="relative flex-1">
+          <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-ink-mute pointer-events-none" />
+          <HiveInput
+            type="search"
+            placeholder="Search by name or email"
+            value={filters.search}
+            onChange={(e) => setFilters((prev) => ({ ...prev, search: e.target.value }))}
+            className="pl-11"
+            aria-label="Search members"
+          />
+        </div>
+        <div className="grid grid-cols-3 gap-3">
+          <select aria-label="Filter by role" value={filters.role} onChange={(e) => setFilters((prev) => ({ ...prev, role: e.target.value as any }))} className={selectClass}>
+            <option value="all">All roles</option>
+            <option value="admin">Admins</option>
+            <option value="member">Members</option>
+          </select>
+          <select aria-label="Filter by status" value={filters.status} onChange={(e) => setFilters((prev) => ({ ...prev, status: e.target.value as any }))} className={selectClass}>
+            <option value="all">Any status</option>
+            <option value="active">Active</option>
+            <option value="inactive">Inactive</option>
+          </select>
+          <select
+            aria-label="Sort"
+            value={`${filters.sortBy}-${filters.sortOrder}`}
+            onChange={(e) => {
+              const [sortBy, sortOrder] = e.target.value.split('-')
+              setFilters((prev) => ({ ...prev, sortBy: sortBy as any, sortOrder: sortOrder as any }))
+            }}
+            className={selectClass}
+          >
+            <option value="joined_at-desc">Newest first</option>
+            <option value="joined_at-asc">Oldest first</option>
+            <option value="name-asc">Name A–Z</option>
+            <option value="name-desc">Name Z–A</option>
+            <option value="volunteer_hours-desc">Most hours</option>
+            <option value="volunteer_hours-asc">Fewest hours</option>
+          </select>
+        </div>
+      </div>
+
+      {selectedMembers.size > 0 && (
+        <motion.div initial={{ opacity: 0, y: -8 }} animate={{ opacity: 1, y: 0 }} className="surface px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <span className="text-sm font-semibold tnum">
+            {selectedMembers.size} selected
+          </span>
+          <div className="flex flex-wrap gap-2">
+            <HiveButton variant="outline" size="sm" onClick={() => handleBulkAction('activate')} disabled={bulkBusy}>
+              Activate
+            </HiveButton>
+            <HiveButton variant="outline" size="sm" onClick={() => handleBulkAction('deactivate')} disabled={bulkBusy}>
+              Deactivate
+            </HiveButton>
+            {canManageMembers && (
+              <HiveButton variant="danger" size="sm" onClick={() => handleBulkAction('remove')} loading={bulkBusy}>
+                Remove
+              </HiveButton>
+            )}
+            <HiveButton variant="ghost" size="sm" onClick={() => setSelectedMembers(new Set())} disabled={bulkBusy}>
+              Clear
+            </HiveButton>
           </div>
         </motion.div>
+      )}
 
-        {/* Stats Cards */}
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-6 mb-8">
-          <motion.div
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: 0.1 }}
-          >
-            <HiveCard>
-              <div className="flex items-center justify-between">
-                <div>
-                  <p className="text-2xl font-bold text-gray-900">{members.length}</p>
-                  <p className="text-sm text-gray-600">Total Members</p>
-                </div>
-                <Users className="w-8 h-8 text-blue-600" />
-        </div>
-            </HiveCard>
-          </motion.div>
-
-            <motion.div
-              initial={{ opacity: 0, y: 20 }}
-              animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: 0.2 }}
-          >
-            <HiveCard>
-              <div className="flex items-center justify-between">
-                <div>
-                  <p className="text-2xl font-bold text-gray-900">
-                    {members.filter(m => m.role === 'admin').length}
-                  </p>
-                  <p className="text-sm text-gray-600">Admins</p>
-                </div>
-                <Crown className="w-8 h-8 text-purple-600" />
-              </div>
-            </HiveCard>
-          </motion.div>
-
-          <motion.div
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: 0.3 }}
-          >
-            <HiveCard>
-              <div className="flex items-center justify-between">
-                <div>
-                  <p className="text-2xl font-bold text-gray-900">
-                    {members.filter(m => m.is_active).length}
-                  </p>
-                  <p className="text-sm text-gray-600">Active</p>
-                </div>
-                <CheckCircle className="w-8 h-8 text-green-600" />
-              </div>
-            </HiveCard>
-          </motion.div>
-
-          <motion.div
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: 0.4 }}
-          >
-            <HiveCard>
-              <div className="flex items-center justify-between">
-                <div>
-                  <p className="text-2xl font-bold text-gray-900">
-                    {members.reduce((sum, m) => sum + (m.volunteer_hours || 0), 0)}
-                  </p>
-                  <p className="text-sm text-gray-600">Total Hours</p>
-                </div>
-                <Award className="w-8 h-8 text-orange-600" />
-              </div>
-            </HiveCard>
-            </motion.div>
-        </div>
-
-        {/* Filters and Search */}
-        <HiveCard className="mb-6">
-          <div className="flex flex-col lg:flex-row gap-4">
-            <div className="flex-1">
-              <div className="relative">
-                <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
-                <HiveInput
-                  placeholder="Search members..."
-                  value={filters.search}
-                  onChange={(e) => setFilters(prev => ({ ...prev, search: e.target.value }))}
-                  className="pl-10"
-                />
-              </div>
-      </div>
-
-            <div className="flex gap-4">
-              <select
-                value={filters.role}
-                onChange={(e) => setFilters(prev => ({ ...prev, role: e.target.value as any }))}
-                className="px-4 py-3 border border-gray-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-              >
-                <option value="all">All Roles</option>
-                <option value="admin">Admins</option>
-                <option value="member">Members</option>
-              </select>
-              
-              <select
-                value={filters.status}
-                onChange={(e) => setFilters(prev => ({ ...prev, status: e.target.value as any }))}
-                className="px-4 py-3 border border-gray-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-              >
-                <option value="all">All Status</option>
-                <option value="active">Active</option>
-                <option value="inactive">Inactive</option>
-              </select>
-              
-              <select
-                value={`${filters.sortBy}-${filters.sortOrder}`}
-                onChange={(e) => {
-                  const [sortBy, sortOrder] = e.target.value.split('-')
-                  setFilters(prev => ({ ...prev, sortBy: sortBy as any, sortOrder: sortOrder as any }))
-                }}
-                className="px-4 py-3 border border-gray-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-              >
-                <option value="joined_at-desc">Newest First</option>
-                <option value="joined_at-asc">Oldest First</option>
-                <option value="name-asc">Name A-Z</option>
-                <option value="name-desc">Name Z-A</option>
-                <option value="volunteer_hours-desc">Most Hours</option>
-                <option value="volunteer_hours-asc">Least Hours</option>
-              </select>
+      <div className="surface overflow-hidden">
+        {filteredMembers.length === 0 ? (
+          <div className="p-8 sm:p-12 text-center">
+            <h3 className="display text-2xl">{members.length === 0 ? 'No members yet' : 'No members match'}</h3>
+            <p className="mt-2 text-ink-soft max-w-md mx-auto">
+              {members.length === 0
+                ? 'Share your join code and people will appear here as soon as they join.'
+                : 'Try a different search or clear the filters.'}
+            </p>
+            <div className="mt-6 flex justify-center">
+              {members.length === 0 && selectedOrg ? (
+                <Link href={`/organizations/${selectedOrg.id}/settings`} className="h-11 px-5 rounded-full bg-ink text-paper text-sm font-semibold inline-flex items-center">
+                  Find the join code
+                </Link>
+              ) : members.length > 0 ? (
+                <HiveButton variant="outline" onClick={() => setFilters({ search: '', role: 'all', status: 'all', sortBy: 'joined_at', sortOrder: 'desc' })}>
+                  Clear filters
+                </HiveButton>
+              ) : null}
             </div>
           </div>
-        </HiveCard>
-
-        {/* Bulk Actions */}
-        {selectedMembers.size > 0 && (
-          <motion.div
-            initial={{ opacity: 0, y: -10 }}
-            animate={{ opacity: 1, y: 0 }}
-            className="mb-6"
-          >
-            <HiveCard className="bg-blue-50 border-blue-200">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-3">
-                  <span className="text-blue-700 font-semibold">
-                    {selectedMembers.size} member{selectedMembers.size > 1 ? 's' : ''} selected
-                  </span>
-                </div>
-                <div className="flex gap-2">
-                  <HiveButton
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => handleBulkAction('activate')}
-                  >
-                    Activate
-                  </HiveButton>
-                  <HiveButton
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => handleBulkAction('deactivate')}
-                  >
-                    Deactivate
-                  </HiveButton>
-                  {/* Only show Remove button to admins who can manage members */}
-                  {canManageMembers && (
-                    <HiveButton
-                      variant="outline"
-                      size="sm"
-                      onClick={() => handleBulkAction('remove')}
-                      className="text-red-600 border-red-300 hover:bg-red-50"
-                    >
-                      Remove
-                    </HiveButton>
-                  )}
-                  <HiveButton
-                    variant="outline"
-                    size="sm"
-                    onClick={() => setSelectedMembers(new Set())}
-                  >
-                    Clear
-                  </HiveButton>
-                </div>
-        </div>
-            </HiveCard>
-          </motion.div>
-        )}
-
-        {/* Members Table */}
-        <HiveCard>
+        ) : (
           <div className="overflow-x-auto">
-            <table className="w-full">
+            <table className="w-full min-w-[56rem] text-sm">
               <thead>
-                <tr className="border-b border-gray-200">
-                  <th className="text-left py-4 px-4">
+                <tr className="border-b border-line">
+                  <th className="text-left py-3 pl-5 pr-2 w-10">
                     <input
                       type="checkbox"
-                      checked={selectedMembers.size === filteredMembers.length && filteredMembers.length > 0}
-                      onChange={(e) => {
-                        if (e.target.checked) {
-                          setSelectedMembers(new Set(filteredMembers.map(m => m.id)))
-                        } else {
-                          setSelectedMembers(new Set())
-                        }
-                      }}
-                      className="w-4 h-4 text-blue-600 bg-gray-100 border-gray-300 rounded focus:ring-blue-500"
+                      aria-label="Select all"
+                      checked={allSelected}
+                      onChange={(e) => setSelectedMembers(e.target.checked ? new Set(filteredMembers.map((m) => m.id)) : new Set())}
+                      className="w-4 h-4 rounded accent-ink"
                     />
                   </th>
-                  <th className="text-left py-4 px-4 font-semibold text-gray-700">Member</th>
-                  <th className="text-left py-4 px-4 font-semibold text-gray-700">Role</th>
-                  <th className="text-left py-4 px-4 font-semibold text-gray-700">Status</th>
-                  <th className="text-left py-4 px-4 font-semibold text-gray-700">Joined</th>
-                  <th className="text-left py-4 px-4 font-semibold text-gray-700">Hours</th>
-                  <th className="text-left py-4 px-4 font-semibold text-gray-700">Events</th>
-                  <th className="text-left py-4 px-4 font-semibold text-gray-700">Actions</th>
+                  <th className="text-left py-3 px-3 label-mono font-normal">Member</th>
+                  <th className="text-left py-3 px-3 label-mono font-normal">Access</th>
+                  <th className="text-left py-3 px-3 label-mono font-normal">Status</th>
+                  <th className="text-left py-3 px-3 label-mono font-normal">Joined</th>
+                  <th className="text-right py-3 px-3 label-mono font-normal">Hours</th>
+                  <th className="text-right py-3 px-3 label-mono font-normal">Events</th>
+                  <th className="text-right py-3 pl-3 pr-5 label-mono font-normal">Actions</th>
                 </tr>
               </thead>
-              <tbody>
-                {filteredMembers.map((member, index) => (
-                  <motion.tr
-                    key={member.id}
-                    initial={{ opacity: 0, y: 20 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{ delay: index * 0.05 }}
-                    className="border-b border-gray-100 hover:bg-gray-50"
-                  >
-                    <td className="py-4 px-4">
-                      <input
-                        type="checkbox"
-                        checked={selectedMembers.has(member.id)}
-                        onChange={(e) => {
-                          const newSelected = new Set(selectedMembers)
-                          if (e.target.checked) {
-                            newSelected.add(member.id)
-                          } else {
-                            newSelected.delete(member.id)
-                          }
-                          setSelectedMembers(newSelected)
-                        }}
-                        className="w-4 h-4 text-blue-600 bg-gray-100 border-gray-300 rounded focus:ring-blue-500"
-                      />
-                    </td>
-                    <td className="py-4 px-4">
-                      <div className="flex items-center gap-3">
-                        <div className="w-10 h-10 bg-gradient-to-br from-blue-500 to-purple-600 rounded-full flex items-center justify-center text-white font-semibold">
-                          {member.user?.name?.charAt(0) || '?'}
+              <tbody className="divide-y divide-line">
+                {filteredMembers.map((member) => {
+                  const isSelf = member.user_id === user?.id
+                  const busy = busyIds.has(member.id)
+                  const name = member.user?.name || 'Member'
+                  return (
+                    <tr key={member.id} className={`${busy ? 'opacity-60' : ''} ${selectedMembers.has(member.id) ? 'bg-paper-2/60' : ''}`}>
+                      <td className="py-3 pl-5 pr-2">
+                        <input
+                          type="checkbox"
+                          aria-label={`Select ${name}`}
+                          checked={selectedMembers.has(member.id)}
+                          onChange={(e) => {
+                            const next = new Set(selectedMembers)
+                            if (e.target.checked) next.add(member.id)
+                            else next.delete(member.id)
+                            setSelectedMembers(next)
+                          }}
+                          className="w-4 h-4 rounded accent-ink"
+                        />
+                      </td>
+                      <td className="py-3 px-3">
+                        <div className="flex items-center gap-3 min-w-0">
+                          <span className="w-9 h-9 rounded-full bg-paper-3 inline-flex items-center justify-center text-sm font-bold text-ink shrink-0">
+                            {name.charAt(0).toUpperCase()}
+                          </span>
+                          <div className="min-w-0">
+                            <p className="font-semibold truncate">
+                              {name}
+                              {isSelf && <span className="ml-2 text-2xs uppercase tracking-wider text-ink-mute">You</span>}
+                            </p>
+                            <p className="text-xs text-ink-mute truncate">{member.user?.email || 'Email not shared'}</p>
+                          </div>
                         </div>
-                        <div>
-                          <p className="font-semibold text-gray-900">{member.user?.name || 'Unknown'}</p>
-                          <p className="text-sm text-gray-600">{member.user?.email}</p>
-                        </div>
-            </div>
-                    </td>
-                    <td className="py-4 px-4">
-                      <div className="flex flex-col gap-2">
-                        {/* Organization role (admin/member) */}
+                      </td>
+                      <td className="py-3 px-3">
                         <select
+                          aria-label={`Access level for ${name}`}
                           value={member.role}
                           onChange={(e) => handleRoleChange(member.id, e.target.value as 'admin' | 'member' | 'moderator')}
-                          className="px-3 py-1 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-                          disabled={member.user_id === user?.id} // Can't change own role
+                          disabled={isSelf || busy}
+                          className="h-9 px-3 rounded-lg bg-white text-sm border border-line-strong focus:outline-none focus:border-ink disabled:opacity-60 disabled:bg-paper-2"
                         >
                           <option value="member">Member</option>
                           <option value="admin">Admin</option>
-                          {/* Only show moderator option for existing moderators or to admins */}
-                          {(member.role === 'moderator' || isAdmin) && (
-                            <option value="moderator">Moderator (Private)</option>
-                          )}
+                          {(member.role === 'moderator' || isAdmin) && <option value="moderator">Moderator</option>}
                         </select>
-                        {/* Display actual role names from user_organization_roles */}
-                        {member.roles && member.roles.length > 0 && (
-                          <div className="flex flex-wrap gap-1 mt-1">
-                            {member.roles.map((roleName, idx) => (
-                              <span
-                                key={idx}
-                                className="inline-flex items-center px-2 py-0.5 rounded-md text-xs font-medium bg-purple-100 text-purple-800 border border-purple-300"
-                              >
+                        {member.roles && member.roles.length > 0 ? (
+                          <div className="flex flex-wrap gap-1 mt-2">
+                            {member.roles.map((roleName) => (
+                              <span key={roleName} className="px-2 py-0.5 rounded-full bg-paper-2 text-ink-soft text-2xs">
                                 {roleName}
                               </span>
                             ))}
                           </div>
-                        )}
-                        {(!member.roles || member.roles.length === 0) && (
-                          <span className="text-xs text-gray-400 italic">No roles assigned</span>
-                        )}
-                      </div>
-                    </td>
-                    <td className="py-4 px-4">
-                      <div className="flex items-center gap-2">
-                        {member.is_active ? (
-                          <CheckCircle className="w-4 h-4 text-green-600" />
                         ) : (
-                          <XCircle className="w-4 h-4 text-red-600" />
+                          <p className="mt-2 text-2xs text-ink-mute">No roles picked</p>
                         )}
-                        <span className={`text-sm font-semibold ${
-                          member.is_active ? 'text-green-600' : 'text-red-600'
-                        }`}>
+                      </td>
+                      <td className="py-3 px-3">
+                        <span className={`inline-flex items-center gap-1.5 text-sm font-semibold ${member.is_active ? 'text-emerald-700' : 'text-ink-mute'}`}>
+                          <span className={`w-1.5 h-1.5 rounded-full ${member.is_active ? 'bg-emerald-700' : 'bg-ink-mute'}`} />
                           {member.is_active ? 'Active' : 'Inactive'}
                         </span>
-          </div>
-                    </td>
-                    <td className="py-4 px-4 text-sm text-gray-600">
-                      {new Date(member.joined_at).toLocaleDateString()}
-                    </td>
-                    <td className="py-4 px-4 text-sm text-gray-600">
-                      {member.volunteer_hours || 0}
-                    </td>
-                    <td className="py-4 px-4 text-sm text-gray-600">
-                      {member.events_attended || 0}
-                    </td>
-                    <td className="py-4 px-4">
-                      <div className="flex items-center gap-2">
-                        <HiveButton
-                          variant="outline"
-                          size="sm"
-                          onClick={() => handleMemberStatus(member.id, !member.is_active)}
-                          className={member.is_active ? 'text-red-600 border-red-300 hover:bg-red-50' : 'text-green-600 border-green-300 hover:bg-green-50'}
-                        >
-                          {member.is_active ? 'Deactivate' : 'Activate'}
-                        </HiveButton>
-                        {/* Only show Remove button to admins who can manage members */}
-                        {canManageMembers && (
-                          <HiveButton
-                            variant="outline"
-                            size="sm"
-                            onClick={() => {
-                              if (confirm('Are you sure you want to remove this member?')) {
-                                handleBulkAction('remove')
-                                setSelectedMembers(new Set([member.id]))
-                              }
-                            }}
-                            className="text-red-600 border-red-300 hover:bg-red-50"
-                          >
-                            <Trash2 className="w-3 h-3" />
+                      </td>
+                      <td className="py-3 px-3 text-ink-soft tnum whitespace-nowrap">
+                        {new Date(member.joined_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
+                      </td>
+                      <td className="py-3 px-3 text-right tnum">{member.volunteer_hours || 0}</td>
+                      <td className="py-3 px-3 text-right tnum">{member.events_attended || 0}</td>
+                      <td className="py-3 pl-3 pr-5">
+                        <div className="flex items-center justify-end gap-2">
+                          <HiveButton variant="outline" size="sm" onClick={() => handleMemberStatus(member.id, !member.is_active)} disabled={busy || isSelf}>
+                            {member.is_active ? 'Deactivate' : 'Activate'}
                           </HiveButton>
-                        )}
-        </div>
-                    </td>
-                  </motion.tr>
-                ))}
+                          {canManageMembers && !isSelf && (
+                            <HiveButton variant="danger" size="sm" onClick={() => handleRemoveMember(member)} disabled={busy} aria-label={`Remove ${name}`}>
+                              <Trash2 className="w-4 h-4" />
+                            </HiveButton>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  )
+                })}
               </tbody>
             </table>
-            
-            {filteredMembers.length === 0 && (
-              <div className="text-center py-12">
-                <Users className="w-12 h-12 mx-auto mb-4 text-gray-400" />
-                <p className="text-gray-500">No members found</p>
-            </div>
-            )}
           </div>
-        </HiveCard>
+        )}
+        {filteredMembers.length > 0 && (
+          <div className="border-t border-line px-5 py-3 text-xs text-ink-mute tnum">
+            Showing {filteredMembers.length} of {members.length}
+          </div>
+        )}
       </div>
     </div>
   )

@@ -9,7 +9,7 @@ interface AuthContextType {
   user: User | null
   session: Session | null
   loading: boolean
-  signUp: (email: string, password: string, name: string, role?: string) => Promise<{ error: any }>
+  signUp: (email: string, password: string, name: string, role?: string) => Promise<{ error: any; needsEmailConfirmation?: boolean }>
   signIn: (email: string, password: string) => Promise<{ error: any }>
   signOut: () => Promise<void>
   updateProfile: (updates: Partial<User>) => Promise<{ error: any }>
@@ -77,7 +77,33 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         .single()
 
       if (error) {
-        console.error('Error fetching user profile:', error)
+        // No profile row yet (e.g. the account was confirmed by email): create
+        // it from the metadata captured at sign-up.
+        if ((error as any).code === 'PGRST116') {
+          const { data: authData } = await supabase.auth.getUser()
+          const authUser = authData?.user
+          if (authUser) {
+            const meta = (authUser.user_metadata || {}) as Record<string, any>
+            const { data: created, error: createError } = await supabase
+              .from('users')
+              .insert({
+                id: authUser.id,
+                email: authUser.email,
+                name: meta.name || authUser.email?.split('@')[0] || 'Volunteer',
+                role: meta.role === 'admin' ? 'admin' : 'user',
+              })
+              .select('*')
+              .single()
+            if (!createError && created) {
+              setUser(created)
+              setLoading(false)
+              return
+            }
+            console.error('Error creating user profile:', createError)
+          }
+        } else {
+          console.error('Error fetching user profile:', error)
+        }
         setLoading(false)
         return
       }
@@ -105,6 +131,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
       if (error) {
         return { error }
+      }
+
+      // With email confirmation enabled there is no session yet, so the
+      // profile row cannot be written under RLS. It is created on first sign-in
+      // from the metadata saved above (see fetchUserProfile).
+      if (data.user && !data.session) {
+        return { error: null, needsEmailConfirmation: true }
       }
 
       // Create user profile

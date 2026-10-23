@@ -2,58 +2,41 @@
 
 import React from 'react'
 import { motion } from 'framer-motion'
-import { useRouter } from 'next/navigation'
+import { usePathname, useRouter } from 'next/navigation'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { usePermissions } from '@/components/common/ProtectedRoute'
-import { Plus, Calendar, Sparkles } from 'lucide-react'
+import { Plus } from 'lucide-react'
 
 interface FloatingCreateEventButtonProps {
   className?: string
 }
 
+/**
+ * Quick "new event" action for organization admins. Hidden on the marketing,
+ * auth and event-creation pages where it would only get in the way.
+ */
 export default function FloatingCreateEventButton({ className = '' }: FloatingCreateEventButtonProps) {
   const router = useRouter()
+  const pathname = usePathname()
   const { selectedOrg, canCreateEvents } = useOrganization()
   const { isAdmin } = usePermissions()
 
-  if (!isAdmin || !canCreateEvents || !selectedOrg) {
-    return null
-  }
-
-  const handleCreateEvent = () => {
-    router.push(`/organizations/${selectedOrg.id}/events/create`)
-  }
+  const hiddenOn = ['/', '/login', '/signup', '/forgot-password', '/terms', '/privacy']
+  if (!pathname || hiddenOn.includes(pathname) || pathname.endsWith('/events/create')) return null
+  if (!isAdmin || !canCreateEvents || !selectedOrg) return null
 
   return (
     <motion.button
-      onClick={handleCreateEvent}
-      className={`fixed bottom-6 right-6 z-50 ${className}`}
-      initial={{ scale: 0, opacity: 0 }}
-      animate={{ scale: 1, opacity: 1 }}
-      whileHover={{ scale: 1.1, rotate: 5 }}
-      whileTap={{ scale: 0.95 }}
-      transition={{ 
-        type: "spring", 
-        stiffness: 300, 
-        damping: 20,
-        delay: 0.5 
-      }}
+      onClick={() => router.push(`/organizations/${selectedOrg.id}/events/create`)}
+      className={`fixed bottom-5 right-5 z-40 h-12 pl-4 pr-5 rounded-full bg-ink text-paper shadow-hive-lift inline-flex items-center gap-2 text-sm font-semibold hover:bg-ink-soft transition-colors ${className}`}
+      initial={{ y: 16, opacity: 0 }}
+      animate={{ y: 0, opacity: 1 }}
+      whileTap={{ scale: 0.97 }}
+      transition={{ duration: 0.35, ease: [0.2, 0.7, 0.2, 1], delay: 0.3 }}
+      aria-label="Create a new event"
     >
-      <div className="relative">
-        {/* Main Button */}
-        <div className="w-16 h-16 bg-gradient-to-r from-blue-500 to-purple-600 rounded-full shadow-2xl flex items-center justify-center text-white hover:shadow-3xl transition-all duration-300">
-          <Plus className="w-8 h-8" />
-        </div>
-        
-        {/* Glow Effect */}
-        <div className="absolute inset-0 bg-gradient-to-r from-blue-500 to-purple-600 rounded-full blur-lg opacity-30 animate-pulse"></div>
-        
-        {/* Tooltip */}
-        <div className="absolute bottom-full right-0 mb-2 px-3 py-2 bg-gray-900 text-white text-sm rounded-lg shadow-lg opacity-0 hover:opacity-100 transition-opacity duration-200 whitespace-nowrap">
-          Create New Event
-          <div className="absolute top-full right-4 w-0 h-0 border-l-4 border-r-4 border-t-4 border-transparent border-t-gray-900"></div>
-        </div>
-      </div>
+      <Plus className="w-4 h-4" />
+      New event
     </motion.button>
   )
 }

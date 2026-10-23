@@ -2,12 +2,13 @@
 
 import { motion } from 'framer-motion';
 import { LucideIcon } from 'lucide-react';
-import { ReactNode } from 'react';
 
 interface StatCardProps {
   title: string;
   value: string | number;
   icon: LucideIcon;
+  /** Short factual note under the number, e.g. "3 this month". Never a made-up trend. */
+  note?: string;
   trend?: {
     value: number;
     isPositive: boolean;
@@ -15,48 +16,32 @@ interface StatCardProps {
   delay?: number;
 }
 
-export default function StatCard({
-  title,
-  value,
-  icon: Icon,
-  trend,
-  delay = 0,
-}: StatCardProps) {
+export default function StatCard({ title, value, icon: Icon, note, trend, delay = 0 }: StatCardProps) {
   return (
     <motion.div
-      className="bg-hiveWhite rounded-xl shadow-hive-card p-6 hover:shadow-hive-lift transition-shadow duration-300"
-      initial={{ opacity: 0, y: 20 }}
+      className="surface p-5 sm:p-6 shadow-hive-card"
+      initial={{ opacity: 0, y: 12 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.6, delay }}
-      whileHover={{ y: -4 }}
+      transition={{ duration: 0.45, ease: [0.2, 0.7, 0.2, 1], delay }}
     >
-      <div className="flex items-start justify-between mb-4">
-        <div className="p-3 bg-hiveYellow/10 rounded-lg">
-          <Icon className="w-6 h-6 text-hiveYellow" />
-        </div>
-        {trend && (
-          <motion.div
-            className={`text-sm font-semibold ${
-              trend.isPositive ? 'text-green-600' : 'text-red-600'
-            }`}
-            initial={{ scale: 0 }}
-            animate={{ scale: 1 }}
-            transition={{ delay: delay + 0.3, type: 'spring' }}
-          >
-            {trend.isPositive ? '+' : ''}
-            {trend.value}%
-          </motion.div>
-        )}
+      <div className="flex items-center justify-between mb-5">
+        <span className="label-mono">{title}</span>
+        <span className="w-8 h-8 rounded-full bg-paper-2 inline-flex items-center justify-center text-ink-soft">
+          <Icon className="w-4 h-4" />
+        </span>
       </div>
-      <h3 className="text-hiveGray text-sm font-medium mb-1">{title}</h3>
-      <motion.p
-        className="text-3xl font-bold text-hiveGray-dark"
-        initial={{ scale: 0.8, opacity: 0 }}
-        animate={{ scale: 1, opacity: 1 }}
-        transition={{ delay: delay + 0.2 }}
-      >
-        {value}
-      </motion.p>
+      <p className="display text-4xl sm:text-5xl text-ink tnum">{value}</p>
+      {(note || trend) && (
+        <p className="mt-2 text-xs text-ink-mute">
+          {trend && (
+            <span className={trend.isPositive ? 'text-emerald-700' : 'text-red-700'}>
+              {trend.isPositive ? '+' : ''}
+              {trend.value}%{' '}
+            </span>
+          )}
+          {note}
+        </p>
+      )}
     </motion.div>
   );
 }

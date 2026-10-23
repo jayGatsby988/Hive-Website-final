@@ -1,254 +1,141 @@
 'use client';
 
 import { useState } from 'react';
-import { motion } from 'framer-motion';
-import { Mail, Lock, User } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import { ArrowRight, User, Building2 } from 'lucide-react';
+import AuthShell from '@/components/auth/AuthShell';
 import HiveButton from '@/components/common/HiveButton';
 import HiveInput from '@/components/common/HiveInput';
-import { scaleIn } from '@/lib/animations';
 import { useAuth } from '@/contexts/AuthContext';
+import { cn } from '@/lib/utils';
 
 export default function SignupPage() {
   const router = useRouter();
-  const { signUp, loading: authLoading } = useAuth();
+  const { signUp } = useAuth();
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
+  const [confirm, setConfirm] = useState('');
   const [role, setRole] = useState<'user' | 'admin'>('user');
+  const [agreed, setAgreed] = useState(false);
   const [error, setError] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const [needsConfirmation, setNeedsConfirmation] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
-
-    if (password !== confirmPassword) {
-      setError('Passwords do not match');
-      return;
-    }
-
-    if (password.length < 8) {
-      setError('Password must be at least 8 characters');
-      return;
-    }
+    if (!name.trim()) return setError('Please tell us your name.');
+    if (password.length < 8) return setError('Your password needs at least 8 characters.');
+    if (password !== confirm) return setError('The two passwords do not match.');
+    if (!agreed) return setError('Please accept the terms and privacy policy to continue.');
 
     setIsLoading(true);
-
     try {
-      const { error } = await signUp(email, password, name, role);
-      
+      const { error, needsEmailConfirmation } = (await signUp(email.trim(), password, name.trim(), role)) as any;
       if (error) {
-        // Handle specific error messages
-        if (error.message?.includes('duplicate key value violates unique constraint')) {
-          setError('An account with this email already exists. Please try signing in instead.');
-        } else if (error.message?.includes('User already registered')) {
-          setError('An account with this email already exists. Please try signing in instead.');
+        const msg: string = error.message || '';
+        if (/already|duplicate/i.test(msg)) {
+          setError('An account with this email already exists. Sign in instead.');
         } else {
-          setError(error.message || 'Failed to create account');
+          setError(msg || 'Could not create your account.');
         }
-      } else {
-        // Redirect to main dashboard, which will handle role-based routing
-        router.push('/dashboard');
+        return;
       }
-    } catch (err) {
-      setError('An unexpected error occurred');
+      if (needsEmailConfirmation) {
+        setNeedsConfirmation(true);
+        return;
+      }
+      router.push(role === 'admin' ? '/organizations/create' : '/organizations');
+    } catch {
+      setError('Something went wrong. Please try again.');
     } finally {
       setIsLoading(false);
     }
   };
 
-  if (authLoading) {
+  if (needsConfirmation) {
     return (
-      <div className="min-h-screen bg-gradient-to-br from-hiveYellow/10 via-hiveWhite to-hiveYellow/5 flex items-center justify-center">
-        <div className="animate-spin rounded-full h-32 w-32 border-b-2 border-hiveYellow"></div>
-      </div>
+      <AuthShell title="Check your inbox" subtitle={`We sent a confirmation link to ${email}. Open it to finish creating your account.`}>
+        <Link href="/login" className="inline-flex items-center gap-2 font-semibold border-b border-ink/30 hover:border-ink pb-0.5">
+          Back to sign in <ArrowRight className="w-4 h-4" />
+        </Link>
+      </AuthShell>
     );
   }
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-hiveYellow/10 via-hiveWhite to-hiveYellow/5 flex items-center justify-center p-4">
-      <motion.div
-        className="w-full max-w-md"
-        {...scaleIn}
-      >
-        <div className="text-center mb-8">
-          <Link href="/" className="inline-flex items-center gap-2 group mb-6">
-            <motion.div
-              whileHover={{ rotate: 360 }}
-              transition={{ duration: 0.6 }}
-            >
-              <svg 
-                className="w-12 h-12 text-hiveYellow fill-hiveYellow" 
-                viewBox="0 0 24 24" 
-                xmlns="http://www.w3.org/2000/svg"
-              >
-                <path d="M12 2L20 7L20 17L12 22L4 17L4 7L12 2Z" />
-              </svg>
-            </motion.div>
-            <span className="text-3xl font-bold text-hiveGray-dark group-hover:text-hiveYellow transition-colors">
-              HIVE
-            </span>
+    <AuthShell
+      title="Create your account"
+      subtitle="Free for volunteers and organizations."
+      statement={
+        <>
+          Set up your chapter. Share one code. <span className="display-italic text-honey">Run your first event this week.</span>
+        </>
+      }
+      footer={
+        <p>
+          Already have an account?{' '}
+          <Link href="/login" className="font-semibold text-ink border-b border-ink/30 hover:border-ink">
+            Sign in
           </Link>
-          <h1 className="text-4xl font-bold text-hiveGray-dark mb-2">
-            Join HIVE
-          </h1>
-          <p className="text-hiveGray">Create your account to get started</p>
+        </p>
+      }
+    >
+      <form onSubmit={handleSubmit} className="space-y-5" noValidate>
+        <div>
+          <p className="label-mono mb-2">I am joining as</p>
+          <div className="grid grid-cols-2 gap-2 p-1 rounded-2xl bg-paper-2 border border-line">
+            {[
+              { v: 'user' as const, l: 'A volunteer', i: User },
+              { v: 'admin' as const, l: 'An organization', i: Building2 },
+            ].map((o) => (
+              <button
+                key={o.v}
+                type="button"
+                onClick={() => setRole(o.v)}
+                className={cn(
+                  'h-11 rounded-xl text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors',
+                  role === o.v ? 'bg-ink text-paper shadow-hive-card' : 'text-ink-soft hover:text-ink'
+                )}
+                aria-pressed={role === o.v}
+              >
+                <o.i className="w-4 h-4" /> {o.l}
+              </button>
+            ))}
+          </div>
         </div>
 
-        <motion.div
-          className="bg-hiveWhite rounded-2xl shadow-hive-lift p-8"
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.6, delay: 0.2 }}
-        >
-          <form onSubmit={handleSubmit} className="space-y-6">
-            <div className="relative">
-              <User className="absolute left-3 top-1/2 -translate-y-1/2 text-hiveGray w-5 h-5 pointer-events-none" />
-              <HiveInput
-                type="text"
-                placeholder="Full name"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                className="pl-12"
-                required
-              />
-            </div>
+        <HiveInput label="Full name" autoComplete="name" placeholder="Jordan Ellis" value={name} onChange={(e) => setName(e.target.value)} required />
+        <HiveInput label="Email" type="email" autoComplete="email" placeholder="you@school.org" value={email} onChange={(e) => setEmail(e.target.value)} required />
+        <div className="grid sm:grid-cols-2 gap-4">
+          <HiveInput label="Password" type="password" autoComplete="new-password" placeholder="At least 8 characters" value={password} onChange={(e) => setPassword(e.target.value)} required />
+          <HiveInput label="Confirm" type="password" autoComplete="new-password" placeholder="Same again" value={confirm} onChange={(e) => setConfirm(e.target.value)} required />
+        </div>
 
-            <div className="relative">
-              <Mail className="absolute left-3 top-1/2 -translate-y-1/2 text-hiveGray w-5 h-5 pointer-events-none" />
-              <HiveInput
-                type="email"
-                placeholder="Email address"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                className="pl-12"
-                required
-              />
-            </div>
+        <label className="flex items-start gap-3 text-sm text-ink-soft cursor-pointer">
+          <input type="checkbox" className="mt-0.5 w-4 h-4 accent-ink" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} />
+          <span>
+            I agree to the{' '}
+            <Link href="/terms" className="text-ink border-b border-ink/30 hover:border-ink">Terms of service</Link> and{' '}
+            <Link href="/privacy" className="text-ink border-b border-ink/30 hover:border-ink">Privacy policy</Link>.
+          </span>
+        </label>
 
-            <div className="relative">
-              <Lock className="absolute left-3 top-1/2 -translate-y-1/2 text-hiveGray w-5 h-5 pointer-events-none" />
-              <HiveInput
-                type="password"
-                placeholder="Password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                className="pl-12"
-                required
-              />
-            </div>
-
-            <div className="relative">
-              <Lock className="absolute left-3 top-1/2 -translate-y-1/2 text-hiveGray w-5 h-5 pointer-events-none" />
-              <HiveInput
-                type="password"
-                placeholder="Confirm password"
-                value={confirmPassword}
-                onChange={(e) => setConfirmPassword(e.target.value)}
-                className="pl-12"
-                required
-              />
-            </div>
-
-            <div className="space-y-3">
-              <label className="block text-sm font-medium text-hiveGray-dark">
-                I am a:
-              </label>
-              <div className="flex gap-4">
-                <motion.button
-                  type="button"
-                  className={`flex-1 py-3 px-4 rounded-lg border-2 transition-all ${
-                    role === 'user'
-                      ? 'border-hiveYellow bg-hiveYellow/10 text-hiveGray-dark font-semibold'
-                      : 'border-hiveGray-light text-hiveGray hover:border-hiveYellow/50'
-                  }`}
-                  onClick={() => setRole('user')}
-                  whileHover={{ scale: 1.02 }}
-                  whileTap={{ scale: 0.98 }}
-                >
-                  Volunteer
-                </motion.button>
-                <motion.button
-                  type="button"
-                  className={`flex-1 py-3 px-4 rounded-lg border-2 transition-all ${
-                    role === 'admin'
-                      ? 'border-hiveYellow bg-hiveYellow/10 text-hiveGray-dark font-semibold'
-                      : 'border-hiveGray-light text-hiveGray hover:border-hiveYellow/50'
-                  }`}
-                  onClick={() => setRole('admin')}
-                  whileHover={{ scale: 1.02 }}
-                  whileTap={{ scale: 0.98 }}
-                >
-                  Organization
-                </motion.button>
-              </div>
-            </div>
-
-            {error && (
-              <motion.div
-                initial={{ opacity: 0, y: -10 }}
-                animate={{ opacity: 1, y: 0 }}
-                className="bg-red-50 text-red-600 p-3 rounded-lg text-sm"
-              >
-                {error}
-                {error.includes('already exists') && (
-                  <div className="mt-2">
-                    <Link
-                      href="/login"
-                      className="text-blue-600 hover:text-blue-800 underline font-semibold"
-                    >
-                      Go to Sign In
-                    </Link>
-                  </div>
-                )}
-              </motion.div>
+        {error && (
+          <p role="alert" className="rounded-xl bg-red-50 border border-red-200 text-red-800 text-sm px-4 py-3">
+            {error}{' '}
+            {/already exists/.test(error) && (
+              <Link href="/login" className="font-semibold underline">Go to sign in</Link>
             )}
+          </p>
+        )}
 
-            <div className="flex items-start gap-2">
-              <input
-                type="checkbox"
-                id="terms"
-                className="w-4 h-4 mt-1 accent-hiveYellow"
-                required
-              />
-              <label htmlFor="terms" className="text-sm text-hiveGray">
-                I agree to the{' '}
-                <Link href="/terms" className="text-hiveYellow hover:text-hiveYellow-dark">
-                  Terms of Service
-                </Link>{' '}
-                and{' '}
-                <Link href="/privacy" className="text-hiveYellow hover:text-hiveYellow-dark">
-                  Privacy Policy
-                </Link>
-              </label>
-            </div>
-
-            <HiveButton
-              type="submit"
-              className="w-full"
-              size="lg"
-              disabled={isLoading}
-            >
-              {isLoading ? 'Creating account...' : 'Create Account'}
-            </HiveButton>
-          </form>
-
-          <div className="mt-6 text-center">
-            <p className="text-hiveGray">
-              Already have an account?{' '}
-              <Link
-                href="/login"
-                className="text-hiveYellow hover:text-hiveYellow-dark font-semibold transition-colors"
-              >
-                Sign in
-              </Link>
-            </p>
-          </div>
-        </motion.div>
-      </motion.div>
-    </div>
+        <HiveButton type="submit" variant="secondary" size="lg" className="w-full" loading={isLoading}>
+          Create account <ArrowRight className="w-4 h-4" />
+        </HiveButton>
+      </form>
+    </AuthShell>
   );
 }

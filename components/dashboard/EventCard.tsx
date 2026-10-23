@@ -1,8 +1,7 @@
 'use client';
 
 import { motion } from 'framer-motion';
-import { Calendar, MapPin, Users, Clock } from 'lucide-react';
-import HiveButton from '../common/HiveButton';
+import { Calendar, MapPin, Users, Clock, ArrowUpRight } from 'lucide-react';
 
 interface EventCardProps {
   title: string;
@@ -16,6 +15,12 @@ interface EventCardProps {
   onViewDetails?: () => void;
 }
 
+const statusStyles = {
+  upcoming: 'bg-paper-2 text-ink-soft',
+  ongoing: 'bg-honey text-ink',
+  completed: 'bg-ink text-paper',
+};
+
 export default function EventCard({
   title,
   date,
@@ -27,71 +32,64 @@ export default function EventCard({
   delay = 0,
   onViewDetails,
 }: EventCardProps) {
-  const statusColors = {
-    upcoming: 'bg-blue-100 text-blue-700',
-    ongoing: 'bg-green-100 text-green-700',
-    completed: 'bg-hiveGray-light text-hiveGray',
-  };
+  const fill = maxAttendees ? Math.min(100, Math.round((attendees / maxAttendees) * 100)) : 0;
 
   return (
-    <motion.div
-      className="bg-hiveWhite rounded-xl shadow-hive-card p-6 hover:shadow-hive-lift transition-all duration-300"
-      initial={{ opacity: 0, y: 20 }}
+    <motion.article
+      className="surface p-5 shadow-hive-card group hover:border-ink/30 hover:shadow-hive-lift transition-[border-color,box-shadow] duration-200"
+      initial={{ opacity: 0, y: 12 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.6, delay }}
-      whileHover={{ y: -4 }}
+      transition={{ duration: 0.45, ease: [0.2, 0.7, 0.2, 1], delay }}
     >
-      <div className="flex items-start justify-between mb-4">
-        <h3 className="text-xl font-bold text-hiveGray-dark flex-1">{title}</h3>
-        <span
-          className={`px-3 py-1 rounded-full text-xs font-semibold ${statusColors[status]}`}
-        >
-          {status.charAt(0).toUpperCase() + status.slice(1)}
+      <div className="flex items-start justify-between gap-4 mb-4">
+        <h3 className="display text-xl text-ink leading-tight">{title}</h3>
+        <span className={`shrink-0 px-2.5 py-1 rounded-full text-2xs font-semibold uppercase tracking-wider ${statusStyles[status]}`}>
+          {status === 'ongoing' ? 'Live' : status}
         </span>
       </div>
 
-      <div className="space-y-3 mb-6">
-        <div className="flex items-center gap-2 text-hiveGray">
-          <Calendar className="w-4 h-4" />
-          <span className="text-sm">{date}</span>
+      <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-sm text-ink-soft mb-5">
+        <div className="flex items-center gap-2">
+          <Calendar className="w-4 h-4 text-ink-mute" />
+          <dd>{date}</dd>
         </div>
-        <div className="flex items-center gap-2 text-hiveGray">
-          <Clock className="w-4 h-4" />
-          <span className="text-sm">{time}</span>
+        <div className="flex items-center gap-2">
+          <Clock className="w-4 h-4 text-ink-mute" />
+          <dd>{time}</dd>
         </div>
-        <div className="flex items-center gap-2 text-hiveGray">
-          <MapPin className="w-4 h-4" />
-          <span className="text-sm">{location}</span>
+        <div className="flex items-center gap-2 col-span-2">
+          <MapPin className="w-4 h-4 text-ink-mute" />
+          <dd className="truncate">{location || 'Location to be announced'}</dd>
         </div>
-        <div className="flex items-center gap-2 text-hiveGray">
-          <Users className="w-4 h-4" />
-          <span className="text-sm">
-            {attendees} {maxAttendees && `/ ${maxAttendees}`} attendees
-          </span>
+        <div className="flex items-center gap-2 col-span-2">
+          <Users className="w-4 h-4 text-ink-mute" />
+          <dd className="tnum">
+            {attendees}
+            {maxAttendees ? ` / ${maxAttendees}` : ''} signed up
+          </dd>
         </div>
-      </div>
+      </dl>
 
-      {maxAttendees && (
-        <div className="mb-4">
-          <div className="w-full bg-hiveGray-light rounded-full h-2 overflow-hidden">
-            <motion.div
-              className="h-full bg-hiveYellow"
-              initial={{ width: 0 }}
-              animate={{ width: `${(attendees / maxAttendees) * 100}%` }}
-              transition={{ duration: 1, delay: delay + 0.3 }}
-            />
-          </div>
+      {maxAttendees ? (
+        <div className="mb-5 h-1 w-full bg-paper-2 rounded-full overflow-hidden">
+          <motion.div
+            className="h-full bg-honey"
+            initial={{ width: 0 }}
+            animate={{ width: `${fill}%` }}
+            transition={{ duration: 0.8, delay: delay + 0.2, ease: [0.2, 0.7, 0.2, 1] }}
+          />
         </div>
+      ) : null}
+
+      {onViewDetails && (
+        <button
+          onClick={onViewDetails}
+          className="inline-flex items-center gap-1.5 text-sm font-semibold text-ink border-b border-ink/30 hover:border-ink pb-0.5 transition-colors"
+        >
+          View details
+          <ArrowUpRight className="w-4 h-4 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
+        </button>
       )}
-
-      <HiveButton
-        variant="outline"
-        size="sm"
-        className="w-full"
-        onClick={onViewDetails}
-      >
-        View Details
-      </HiveButton>
-    </motion.div>
+    </motion.article>
   );
 }

@@ -1,12 +1,10 @@
 'use client';
 
 import { useState, useEffect, useCallback } from 'react';
+import { Check } from 'lucide-react';
 import { roleService } from '@/lib/services';
 import { useAuth } from '@/contexts/AuthContext';
 import HiveCard from '@/components/common/HiveCard';
-import HiveButton from '@/components/common/HiveButton';
-import { UserCircle, Plus, X, Check } from 'lucide-react';
-import { motion, AnimatePresence } from 'framer-motion';
 
 interface Role {
   id: string;
@@ -26,38 +24,33 @@ interface UserRole {
 
 interface RoleSelectorProps {
   organizationId: string;
-  userId?: string; // If provided, show for specific user (admin view)
+  userId?: string; // If provided, show for a specific user (admin view)
   onRolesUpdated?: () => void;
 }
 
-export default function RoleSelector({
-  organizationId,
-  userId: propUserId,
-  onRolesUpdated
-}: RoleSelectorProps) {
+export default function RoleSelector({ organizationId, userId: propUserId, onRolesUpdated }: RoleSelectorProps) {
   const { user } = useAuth();
   const targetUserId = propUserId || user?.id;
-  
+  const forSelf = !propUserId || propUserId === user?.id;
+
   const [availableRoles, setAvailableRoles] = useState<Role[]>([]);
   const [userRoles, setUserRoles] = useState<UserRole[]>([]);
   const [loading, setLoading] = useState(true);
   const [updating, setUpdating] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
   const loadData = useCallback(async () => {
     if (!targetUserId) return;
-
     try {
       setLoading(true);
-      
-      // Load available roles
+      setError(null);
       const roles = await roleService.getOrganizationRoles(organizationId);
       setAvailableRoles(roles.filter((r: Role) => r.is_public));
-
-      // Load user's current roles
       const userRoleData = await roleService.getUserRoles(targetUserId, organizationId);
       setUserRoles(userRoleData);
-    } catch (error) {
-      console.error('Failed to load roles:', error);
+    } catch (err: any) {
+      console.error('Failed to load roles:', err);
+      setError(err?.message || 'Roles could not be loaded.');
     } finally {
       setLoading(false);
     }
@@ -69,41 +62,34 @@ export default function RoleSelector({
     }
   }, [targetUserId, organizationId, loadData]);
 
+  const hasRole = (roleName: string) => userRoles.some((r) => r.role_name === roleName);
+
   const handleToggleRole = async (roleName: string) => {
     if (!targetUserId || updating) return;
-
-    const hasRole = userRoles.some(r => r.role_name === roleName);
-
+    const had = hasRole(roleName);
     try {
       setUpdating(roleName);
-
-      if (hasRole) {
-        // Remove role
+      setError(null);
+      if (had) {
         await roleService.removeRole(targetUserId, organizationId, roleName);
       } else {
-        // Add role
         await roleService.assignRole(targetUserId, organizationId, roleName, user?.id);
       }
-
-      // Reload data
       await loadData();
       onRolesUpdated?.();
-    } catch (error) {
-      console.error('Failed to toggle role:', error);
+    } catch (err: any) {
+      console.error('Failed to toggle role:', err);
+      setError(err?.message || `Could not ${had ? 'remove' : 'add'} the “${roleName}” role.`);
     } finally {
       setUpdating(null);
     }
   };
 
-  const hasRole = (roleName: string) => {
-    return userRoles.some(r => r.role_name === roleName);
-  };
-
   if (loading) {
     return (
-      <HiveCard hoverable={false} className="p-6">
-        <div className="flex items-center justify-center py-8">
-          <div className="w-8 h-8 border-4 border-hiveYellow border-t-transparent rounded-full animate-spin"></div>
+      <HiveCard>
+        <div className="flex items-center justify-center gap-3 py-8 text-sm text-ink-mute">
+          <span className="spinner" /> Loading roles…
         </div>
       </HiveCard>
     );
@@ -111,104 +97,89 @@ export default function RoleSelector({
 
   if (availableRoles.length === 0) {
     return (
-      <HiveCard hoverable={false} className="p-6">
-        <div className="text-center py-8">
-          <UserCircle className="w-12 h-12 text-hiveGray mx-auto mb-4" />
-          <h3 className="text-lg font-bold text-hiveGray-dark mb-2">No Roles Available</h3>
-          <p className="text-sm text-hiveGray">
-            Ask an admin to create roles for this organization
+      <HiveCard>
+        <h3 className="display text-2xl">No roles to pick yet</h3>
+        <p className="mt-2 text-sm text-ink-soft">
+          Organizers have not created any roles for this organization. Once they add some in the organization settings, you can pick yours here.
+        </p>
+        {error && (
+          <p role="alert" className="mt-3 text-sm text-red-700">
+            {error}
           </p>
-        </div>
+        )}
       </HiveCard>
     );
   }
 
+  // Roles the user holds that are no longer public still count, so list them too.
+  const extraRoles = userRoles.filter((ur) => !availableRoles.some((r) => r.role_name === ur.role_name));
+
   return (
-    <HiveCard hoverable={false} className="p-6">
-      <div className="flex items-center gap-3 mb-6">
-        <UserCircle className="w-6 h-6 text-hiveYellow" />
-        <div>
-          <h3 className="text-xl font-bold text-hiveGray-dark">Select Your Roles</h3>
-          <p className="text-sm text-hiveGray">
-            Choose the roles that describe your participation in this organization
-          </p>
-        </div>
+    <HiveCard>
+      <div className="mb-5">
+        <h3 className="display text-2xl">{forSelf ? 'Your roles' : 'Roles'}</h3>
+        <p className="mt-1 text-sm text-ink-mute">
+          {forSelf ? 'Pick the roles that describe how you take part. Tap one to add or remove it.' : 'Tap a role to assign or remove it for this member.'}
+        </p>
       </div>
 
-      <div className="space-y-3">
-        <AnimatePresence>
-          {availableRoles.map((role) => {
-            const isSelected = hasRole(role.role_name);
-            const isUpdating = updating === role.role_name;
-
-            return (
-              <motion.div
-                key={role.id}
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -10 }}
+      <ul className="divide-y divide-line -my-1" role="list">
+        {availableRoles.map((role) => {
+          const isSelected = hasRole(role.role_name);
+          const isUpdating = updating === role.role_name;
+          return (
+            <li key={role.id}>
+              <button
+                type="button"
+                onClick={() => handleToggleRole(role.role_name)}
+                disabled={!!updating}
+                aria-pressed={isSelected}
+                className="w-full flex items-center gap-4 py-3.5 text-left disabled:cursor-wait group"
               >
-                <button
-                  onClick={() => handleToggleRole(role.role_name)}
-                  disabled={isUpdating}
-                  className={`w-full flex items-center justify-between p-4 rounded-lg border-2 transition-all ${
-                    isSelected
-                      ? 'border-hiveYellow bg-hiveYellow/10'
-                      : 'border-gray-200 bg-white hover:border-hiveYellow/50'
-                  } ${isUpdating ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'}`}
+                <span
+                  className={`w-6 h-6 rounded-full border inline-flex items-center justify-center shrink-0 transition-colors ${
+                    isSelected ? 'bg-honey border-honey text-ink' : 'border-line-strong group-hover:border-ink'
+                  }`}
                 >
-                  <div className="flex items-center gap-3">
-                    <div className={`w-6 h-6 rounded-full border-2 flex items-center justify-center transition-all ${
-                      isSelected
-                        ? 'border-hiveYellow bg-hiveYellow'
-                        : 'border-gray-300'
-                    }`}>
-                      {isSelected && <Check className="w-4 h-4 text-white" />}
-                      {isUpdating && (
-                        <div className="w-3 h-3 border-2 border-white border-t-transparent rounded-full animate-spin"></div>
-                      )}
-                    </div>
-                    <div className="text-left">
-                      <p className={`font-semibold ${
-                        isSelected ? 'text-hiveYellow' : 'text-hiveGray-dark'
-                      }`}>
-                        {role.role_name}
-                      </p>
-                      {role.options && role.options.length > 0 && (
-                        <p className="text-xs text-hiveGray">
-                          {role.options.join(', ')}
-                        </p>
-                      )}
-                    </div>
-                  </div>
-                  {isSelected && !isUpdating && (
-                    <span className="px-3 py-1 bg-hiveYellow text-white text-xs font-bold rounded-full">
-                      Selected
-                    </span>
-                  )}
-                </button>
-              </motion.div>
-            );
-          })}
-        </AnimatePresence>
-      </div>
+                  {isUpdating ? <span className="spinner !w-3.5 !h-3.5" aria-hidden /> : isSelected ? <Check className="w-3.5 h-3.5" /> : null}
+                </span>
+                <span className="flex-1 min-w-0">
+                  <span className="block text-sm font-semibold capitalize">{role.role_name}</span>
+                  {role.options && role.options.length > 0 && <span className="block text-xs text-ink-mute truncate">{role.options.join(', ')}</span>}
+                </span>
+                <span className={`text-2xs uppercase tracking-wider ${isSelected ? 'text-ink' : 'text-ink-mute group-hover:text-ink'}`}>
+                  {isSelected ? 'Selected' : 'Add'}
+                </span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+
+      {error && (
+        <p role="alert" className="mt-4 text-sm rounded-xl px-4 py-3 bg-red-50 border border-red-200 text-red-800">
+          {error}
+        </p>
+      )}
 
       {userRoles.length > 0 && (
-        <div className="mt-6 pt-6 border-t border-gray-200">
-          <p className="text-sm text-hiveGray mb-3">Your current roles:</p>
+        <div className="mt-6 pt-5 border-t border-line">
+          <p className="label-mono mb-3">{forSelf ? 'You are' : 'Assigned'}</p>
           <div className="flex flex-wrap gap-2">
             {userRoles.map((ur) => (
               <span
                 key={ur.id}
-                className="px-3 py-1.5 bg-gradient-to-r from-hiveYellow to-yellow-500 text-white text-sm font-semibold rounded-full flex items-center gap-2"
+                className={`px-3 py-1 rounded-full text-sm capitalize ${
+                  extraRoles.some((e) => e.id === ur.id) ? 'border border-line text-ink-mute' : 'bg-paper-2 text-ink-soft'
+                }`}
               >
                 {ur.role_name}
               </span>
             ))}
           </div>
+          {extraRoles.length > 0 && <p className="mt-2 text-xs text-ink-mute">Outlined roles were assigned by an organizer and cannot be changed here.</p>}
         </div>
       )}
     </HiveCard>
   );
 }
-

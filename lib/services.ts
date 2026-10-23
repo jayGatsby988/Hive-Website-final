@@ -768,7 +768,7 @@ export const userService = {
       .from('volunteer_hours')
       .select(`
         *,
-        events:event_id (
+        events:event_id!inner (
           id,
           title,
           organization_id

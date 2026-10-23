@@ -3,52 +3,61 @@
 import { motion, HTMLMotionProps } from 'framer-motion';
 import { forwardRef } from 'react';
 import { cn } from '@/lib/utils';
-import { hoverLift, tapScale } from '@/lib/animations';
 
 interface HiveButtonProps extends Omit<HTMLMotionProps<'button'>, 'ref'> {
-  variant?: 'primary' | 'secondary' | 'outline' | 'ghost';
+  variant?: 'primary' | 'secondary' | 'outline' | 'ghost' | 'danger';
   size?: 'sm' | 'md' | 'lg';
+  loading?: boolean;
 }
 
+/**
+ * The one button. Primary is honey with ink text (the brand), secondary is ink,
+ * outline is a hairline. No scale bounces, no gradients, no glow.
+ */
 const HiveButton = forwardRef<HTMLButtonElement, HiveButtonProps>(
-  ({ className, variant = 'primary', size = 'md', children, disabled, ...props }, ref) => {
-    const baseStyles =
-      'relative font-semibold rounded-lg transition-all duration-200 focus:outline-none focus:ring-2 focus:ring-hiveYellow focus:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed';
+  ({ className, variant = 'primary', size = 'md', children, disabled, loading, ...props }, ref) => {
+    const base =
+      'relative inline-flex items-center justify-center gap-2 font-semibold rounded-full whitespace-nowrap select-none ' +
+      'transition-[background-color,color,border-color,transform,box-shadow] duration-200 ease-out ' +
+      'focus:outline-none focus-visible:ring-2 focus-visible:ring-honey-deep focus-visible:ring-offset-2 focus-visible:ring-offset-paper ' +
+      'disabled:opacity-50 disabled:cursor-not-allowed disabled:pointer-events-none';
 
     const variants = {
-      primary:
-        'bg-gradient-to-r from-yellow-400 via-yellow-500 to-yellow-600 text-white font-bold shadow-lg hover:shadow-xl hover:from-yellow-500 hover:via-yellow-600 hover:to-yellow-700 transition-all duration-300',
-      secondary:
-        'bg-gradient-to-r from-gray-700 via-gray-800 to-gray-900 text-white shadow-lg hover:shadow-xl hover:from-gray-800 hover:via-gray-900 hover:to-black transition-all duration-300',
-      outline:
-        'border-2 border-yellow-400 text-yellow-600 hover:bg-gradient-to-r hover:from-yellow-400 hover:via-yellow-500 hover:to-yellow-600 hover:text-white transition-all duration-300',
-      ghost:
-        'text-gray-700 hover:bg-gray-100 hover:text-gray-900 transition-all duration-300',
+      primary: 'bg-honey text-ink hover:bg-honey-deep shadow-[inset_0_-1px_0_rgba(0,0,0,0.08)]',
+      secondary: 'bg-ink text-paper hover:bg-ink-soft',
+      outline: 'bg-transparent text-ink border border-line-strong hover:border-ink hover:bg-white',
+      ghost: 'bg-transparent text-ink-soft hover:text-ink hover:bg-paper-2',
+      danger: 'bg-white text-red-700 border border-red-200 hover:bg-red-50 hover:border-red-300',
     };
 
     const sizes = {
-      sm: 'px-4 py-2 text-sm',
-      md: 'px-6 py-3 text-base',
-      lg: 'px-8 py-4 text-lg',
+      sm: 'h-9 px-4 text-sm',
+      md: 'h-11 px-5 text-sm',
+      lg: 'h-13 px-7 text-base',
     };
+
+    const isDisabled = disabled || loading;
 
     return (
       <motion.button
         ref={ref}
-        className={cn(baseStyles, variants[variant], sizes[size], className)}
-        whileHover={!disabled ? { 
-          scale: 1.05, 
-          y: -2,
-          transition: { duration: 0.2, ease: [0.4, 0, 0.2, 1] }
-        } : undefined}
-        whileTap={!disabled ? { 
-          scale: 0.95,
-          transition: { duration: 0.1 }
-        } : undefined}
-        disabled={disabled}
+        className={cn(base, variants[variant], sizes[size], className)}
+        whileTap={!isDisabled ? { scale: 0.98 } : undefined}
+        disabled={isDisabled}
         {...props}
       >
-        <span className="relative z-10">{children as React.ReactNode}</span>
+        {loading && (
+          <span
+            className={cn(
+              'spinner !w-4 !h-4',
+              variant === 'secondary' && '!border-paper/30 !border-t-paper'
+            )}
+            aria-hidden
+          />
+        )}
+        <span className="relative z-10 inline-flex items-center gap-2">
+          {children as React.ReactNode}
+        </span>
       </motion.button>
     );
   }

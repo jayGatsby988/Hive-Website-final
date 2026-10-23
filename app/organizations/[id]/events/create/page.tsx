@@ -2,11 +2,12 @@
 
 import React, { useState, useEffect } from 'react'
 import { motion } from 'framer-motion'
+import Link from 'next/link'
 import { useRouter } from 'next/navigation'
+import { X, Save, Send, Check } from 'lucide-react'
 import { useAuth } from '@/contexts/AuthContext'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { eventService, roleService } from '@/lib/services'
-import { Calendar, MapPin, Clock, Users, X, Save, Eye, EyeOff, UserCircle } from 'lucide-react'
 import HiveCard from '@/components/common/HiveCard'
 import HiveButton from '@/components/common/HiveButton'
 import HiveInput from '@/components/common/HiveInput'
@@ -30,15 +31,51 @@ interface EventFormData {
   allowed_roles: string[]
 }
 
+const fieldClass =
+  'w-full px-4 rounded-xl bg-white text-ink text-sm border border-line-strong placeholder:text-ink-mute transition-[border-color,box-shadow] duration-200 focus:outline-none focus:border-ink focus:shadow-hive-glow'
+
+const EVENT_TYPES = [
+  { value: 'volunteer', label: 'Volunteer work' },
+  { value: 'fundraising', label: 'Fundraising' },
+  { value: 'community', label: 'Community service' },
+  { value: 'education', label: 'Educational' },
+  { value: 'social', label: 'Social event' },
+  { value: 'other', label: 'Other' },
+]
+
+function Toggle({
+  label,
+  hint,
+  checked,
+  onChange,
+}: {
+  label: string
+  hint: string
+  checked: boolean
+  onChange: (next: boolean) => void
+}) {
+  return (
+    <label className="flex items-center justify-between gap-4 p-4 rounded-xl bg-paper-2 cursor-pointer">
+      <span>
+        <span className="block text-sm font-semibold">{label}</span>
+        <span className="block text-xs text-ink-mute mt-0.5">{hint}</span>
+      </span>
+      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} className="w-5 h-5 shrink-0 rounded accent-ink" />
+    </label>
+  )
+}
+
 export default function AdminEventCreation() {
   const router = useRouter()
   const { user } = useAuth()
   const { selectedOrg, isAdmin } = useOrganization()
-  const [loading, setLoading] = useState(false)
-  const [previewMode, setPreviewMode] = useState(false)
+  const [loading, setLoading] = useState<'draft' | 'published' | null>(null)
+  const [submitError, setSubmitError] = useState<string | null>(null)
   const [errors, setErrors] = useState<Partial<Record<keyof EventFormData, string>>>({})
-  const [availableRoles, setAvailableRoles] = useState<Array<{id: string, role_name: string}>>([])
-  
+  const [availableRoles, setAvailableRoles] = useState<Array<{ id: string; role_name: string }>>([])
+  const [rolesError, setRolesError] = useState<string | null>(null)
+  const [tagDraft, setTagDraft] = useState('')
+
   const [formData, setFormData] = useState<EventFormData>({
     title: '',
     description: '',
@@ -55,25 +92,36 @@ export default function AdminEventCreation() {
     requires_approval: false,
     tags: [],
     registration_deadline: '',
-    allowed_roles: ['everyone']
+    allowed_roles: ['everyone'],
   })
 
   // Load available roles
   useEffect(() => {
     if (selectedOrg) {
-      roleService.getOrganizationRoles(selectedOrg.id)
-        .then(roles => setAvailableRoles(roles))
-        .catch(err => console.error('Failed to load roles:', err))
+      roleService
+        .getOrganizationRoles(selectedOrg.id)
+        .then((roles) => setAvailableRoles(roles))
+        .catch((err) => {
+          console.error('Failed to load roles:', err)
+          setRolesError('Roles could not be loaded, so this event will be visible to everyone.')
+        })
     }
   }, [selectedOrg])
 
   if (!isAdmin || !selectedOrg || !user) {
     return (
-      <div className="min-h-screen bg-gradient-to-br from-blue-50 via-white to-purple-50 flex items-center justify-center">
-        <div className="text-center">
-          <h2 className="text-2xl font-bold text-gray-900 mb-2">Access Denied</h2>
-          <p className="text-gray-600">You need admin privileges to create events.</p>
-        </div>
+      <div className="max-w-md">
+        <p className="label-mono">Events</p>
+        <h2 className="display text-3xl mt-2">Only organizers can create events</h2>
+        <p className="mt-3 text-ink-soft">Ask an administrator of this organization to add the event, or to make you an organizer.</p>
+        {selectedOrg && (
+          <Link
+            href={`/organizations/${selectedOrg.id}/events`}
+            className="mt-6 inline-flex h-11 px-5 rounded-full bg-ink text-paper text-sm font-semibold items-center"
+          >
+            Back to events
+          </Link>
+        )}
       </div>
     )
   }
@@ -81,16 +129,16 @@ export default function AdminEventCreation() {
   const validateForm = (): boolean => {
     const newErrors: Partial<Record<keyof EventFormData, string>> = {}
 
-    if (!formData.title.trim()) newErrors.title = 'Title is required'
-    if (!formData.description.trim()) newErrors.description = 'Description is required'
-    if (!formData.date) newErrors.date = 'Date is required'
-    if (!formData.time) newErrors.time = 'Start time is required'
-    if (formData.max_attendees < 1) newErrors.max_attendees = 'Must allow at least 1 attendee'
+    if (!formData.title.trim()) newErrors.title = 'Give the event a title.'
+    if (!formData.description.trim()) newErrors.description = 'Add a short description.'
+    if (!formData.date) newErrors.date = 'Pick a date.'
+    if (!formData.time) newErrors.time = 'Pick a start time.'
+    if (formData.max_attendees < 1) newErrors.max_attendees = 'Allow at least one attendee.'
 
     if (formData.date && formData.time) {
       const startDateTime = new Date(`${formData.date}T${formData.time}`)
       if (startDateTime < new Date()) {
-        newErrors.date = 'Event date cannot be in the past'
+        newErrors.date = 'The event cannot start in the past.'
       }
     }
 
@@ -98,7 +146,7 @@ export default function AdminEventCreation() {
       const startDateTime = new Date(`${formData.date}T${formData.time}`)
       const endDateTime = new Date(`${formData.date}T${formData.end_time}`)
       if (endDateTime <= startDateTime) {
-        newErrors.end_time = 'End time must be after start time'
+        newErrors.end_time = 'The end time must be after the start.'
       }
     }
 
@@ -107,12 +155,12 @@ export default function AdminEventCreation() {
   }
 
   const handleSubmit = async (status: 'draft' | 'published') => {
+    setSubmitError(null)
     if (!validateForm()) return
 
     try {
-      setLoading(true)
-      
-      // Create event data with only Supabase parameters
+      setLoading(status)
+
       const eventData = {
         title: formData.title.trim(),
         description: formData.description.trim(),
@@ -121,7 +169,7 @@ export default function AdminEventCreation() {
         end_time: formData.end_time || undefined,
         location: formData.location || undefined,
         address: formData.address || undefined,
-        capacity: formData.capacity,
+        capacity: formData.max_attendees,
         max_attendees: formData.max_attendees,
         status: status,
         event_type: formData.event_type,
@@ -131,379 +179,302 @@ export default function AdminEventCreation() {
         created_by: user.id,
         tags: formData.tags || [],
         registration_deadline: formData.registration_deadline || undefined,
-        allowed_roles: formData.allowed_roles || ['everyone'],
+        allowed_roles: formData.allowed_roles.length > 0 ? formData.allowed_roles : ['everyone'],
         signup_count: 0,
         is_active: true,
         start_type: 'manual' as const,
-        auto_start_enabled: false
+        auto_start_enabled: false,
       }
 
       await eventService.create(eventData)
       router.push(`/organizations/${selectedOrg.id}/events`)
     } catch (error: any) {
       console.error('Error creating event:', error)
-      alert(error.message || 'Failed to create event')
-    } finally {
-      setLoading(false)
+      setSubmitError(error?.message || 'The event could not be saved. Check the fields and try again.')
+      setLoading(null)
     }
   }
 
   const addTag = (tag: string) => {
-    if (tag.trim() && !formData.tags.includes(tag.trim())) {
-      setFormData(prev => ({
-        ...prev,
-        tags: [...prev.tags, tag.trim()]
-      }))
+    const clean = tag.trim()
+    if (clean && !formData.tags.includes(clean)) {
+      setFormData((prev) => ({ ...prev, tags: [...prev.tags, clean] }))
     }
+    setTagDraft('')
   }
 
   const removeTag = (tagToRemove: string) => {
-    setFormData(prev => ({
+    setFormData((prev) => ({ ...prev, tags: prev.tags.filter((tag) => tag !== tagToRemove) }))
+  }
+
+  const everyone = formData.allowed_roles.includes('everyone')
+
+  const toggleRole = (roleName: string, checked: boolean) => {
+    setFormData((prev) => ({
       ...prev,
-      tags: prev.tags.filter(tag => tag !== tagToRemove)
+      allowed_roles: checked
+        ? [...prev.allowed_roles.filter((r) => r !== 'everyone'), roleName]
+        : prev.allowed_roles.filter((r) => r !== roleName),
     }))
   }
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-blue-50 via-white to-purple-50">
-      <div className="container mx-auto px-4 py-8 max-w-6xl">
-        {/* Header */}
-        <motion.div
-          initial={{ opacity: 0, y: -20 }}
-          animate={{ opacity: 1, y: 0 }}
-          className="mb-8"
-        >
-          <div className="flex items-center justify-between">
-            <div>
-              <h1 className="text-4xl font-bold bg-gradient-to-r from-blue-600 to-purple-600 bg-clip-text text-transparent">
-                Create Event
-              </h1>
-              <p className="text-gray-600 mt-2">
-                Create a new event for {selectedOrg.name}
-              </p>
-            </div>
-            <HiveButton
-              variant="secondary"
-              onClick={() => setPreviewMode(!previewMode)}
-              className="flex items-center gap-2"
-            >
-              {previewMode ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-              {previewMode ? 'Edit Mode' : 'Preview'}
-            </HiveButton>
-          </div>
-        </motion.div>
+    <div className="space-y-8">
+      <motion.div
+        initial={{ opacity: 0, y: 12 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.5 }}
+        className="flex flex-col sm:flex-row sm:items-end justify-between gap-4"
+      >
+        <div>
+          <p className="label-mono">{selectedOrg.name} · Events</p>
+          <h2 className="display text-3xl sm:text-4xl mt-2">New event</h2>
+          <p className="mt-2 text-ink-soft">Save it as a draft to keep working, or publish it so members can sign up.</p>
+        </div>
+        <HiveButton variant="ghost" onClick={() => router.push(`/organizations/${selectedOrg.id}/events`)} disabled={!!loading}>
+          Cancel
+        </HiveButton>
+      </motion.div>
 
-        <HiveCard className="p-8">
-          <h2 className="text-2xl font-bold text-gray-900 mb-6 flex items-center gap-3">
-            <Calendar className="w-6 h-6 text-blue-600" />
-            Event Details
-          </h2>
-
-          <div className="space-y-6">
-            {/* Title */}
-            <div>
-              <label className="block text-sm font-semibold text-gray-700 mb-2">
-                Event Title *
-              </label>
+      <form
+        className="grid lg:grid-cols-12 gap-6"
+        onSubmit={(e) => {
+          e.preventDefault()
+          handleSubmit('published')
+        }}
+      >
+        <div className="lg:col-span-8 space-y-6">
+          <HiveCard>
+            <div className="space-y-5">
+              <div>
+                <h3 className="display text-2xl">Basics</h3>
+                <p className="text-sm text-ink-mute mt-1">What members will read first.</p>
+              </div>
               <HiveInput
+                label="Title"
                 value={formData.title}
-                onChange={(e) => setFormData(prev => ({ ...prev, title: e.target.value }))}
-                placeholder="Enter event title"
+                onChange={(e) => setFormData((prev) => ({ ...prev, title: e.target.value }))}
+                placeholder="e.g. Saturday park clean-up"
                 error={errors.title}
               />
-            </div>
-
-            {/* Description */}
-            <div>
-              <label className="block text-sm font-semibold text-gray-700 mb-2">
-                Description *
-              </label>
-              <textarea
-                value={formData.description}
-                onChange={(e) => setFormData(prev => ({ ...prev, description: e.target.value }))}
-                placeholder="Describe your event..."
-                rows={4}
-                className={`w-full px-4 py-3 border rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all resize-none ${
-                  errors.description ? 'border-red-500' : 'border-gray-300'
-                }`}
-              />
-              {errors.description && (
-                <p className="text-red-500 text-sm mt-1">{errors.description}</p>
-              )}
-            </div>
-
-            {/* Date and Time */}
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               <div>
-                <label className="block text-sm font-semibold text-gray-700 mb-2">
-                  Date *
+                <label htmlFor="description" className="label-mono block mb-2">
+                  Description
                 </label>
-                <HiveInput
-                  type="date"
-                  value={formData.date}
-                  onChange={(e) => setFormData(prev => ({ ...prev, date: e.target.value }))}
-                  error={errors.date}
+                <textarea
+                  id="description"
+                  value={formData.description}
+                  onChange={(e) => setFormData((prev) => ({ ...prev, description: e.target.value }))}
+                  placeholder="What will volunteers do, and what should they bring?"
+                  rows={4}
+                  aria-invalid={!!errors.description}
+                  className={`${fieldClass} py-3 resize-none ${errors.description ? 'border-red-400 focus:border-red-500' : ''}`}
                 />
+                {errors.description && <p className="mt-2 text-xs text-red-700">{errors.description}</p>}
               </div>
               <div>
-                <label className="block text-sm font-semibold text-gray-700 mb-2">
-                  Start Time *
-                </label>
-                <HiveInput
-                  type="time"
-                  value={formData.time}
-                  onChange={(e) => setFormData(prev => ({ ...prev, time: e.target.value }))}
-                  error={errors.time}
-                />
-              </div>
-              <div>
-                <label className="block text-sm font-semibold text-gray-700 mb-2">
-                  End Time
-                </label>
-                <HiveInput
-                  type="time"
-                  value={formData.end_time || ''}
-                  onChange={(e) => setFormData(prev => ({ ...prev, end_time: e.target.value }))}
-                  error={errors.end_time}
-                />
-              </div>
-            </div>
-
-            {/* Location */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-sm font-semibold text-gray-700 mb-2">
-                  Location
-                </label>
-                <HiveInput
-                  value={formData.location || ''}
-                  onChange={(e) => setFormData(prev => ({ ...prev, location: e.target.value }))}
-                  placeholder="e.g., City, State"
-                />
-              </div>
-              <div>
-                <label className="block text-sm font-semibold text-gray-700 mb-2">
-                  Address
-                </label>
-                <HiveInput
-                  value={formData.address || ''}
-                  onChange={(e) => setFormData(prev => ({ ...prev, address: e.target.value }))}
-                  placeholder="Full address"
-                />
-              </div>
-            </div>
-
-            {/* Capacity and Type */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-sm font-semibold text-gray-700 mb-2">
-                  Max Attendees *
-                </label>
-                <HiveInput
-                  type="number"
-                  value={formData.max_attendees}
-                  onChange={(e) => setFormData(prev => ({ ...prev, max_attendees: parseInt(e.target.value) || 0 }))}
-                  error={errors.max_attendees}
-                  min={1}
-                />
-              </div>
-              <div>
-                <label className="block text-sm font-semibold text-gray-700 mb-2">
-                  Event Type
+                <label htmlFor="event_type" className="label-mono block mb-2">
+                  Type
                 </label>
                 <select
+                  id="event_type"
                   value={formData.event_type}
-                  onChange={(e) => setFormData(prev => ({ ...prev, event_type: e.target.value }))}
-                  className="w-full px-4 py-3 border border-gray-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all"
+                  onChange={(e) => setFormData((prev) => ({ ...prev, event_type: e.target.value }))}
+                  className={`${fieldClass} h-11`}
                 >
-                  <option value="volunteer">Volunteer Work</option>
-                  <option value="fundraising">Fundraising</option>
-                  <option value="community">Community Service</option>
-                  <option value="education">Educational</option>
-                  <option value="social">Social Event</option>
-                  <option value="other">Other</option>
+                  {EVENT_TYPES.map((t) => (
+                    <option key={t.value} value={t.value}>
+                      {t.label}
+                    </option>
+                  ))}
                 </select>
               </div>
             </div>
+          </HiveCard>
 
-            {/* Settings */}
-            <div className="space-y-4">
-              <div className="flex items-center justify-between p-4 bg-gray-50 rounded-xl">
-                <div>
-                  <label className="block text-sm font-semibold text-gray-700">Private Event</label>
-                  <p className="text-xs text-gray-500">Only approved members can see this event</p>
-                </div>
-                <input
-                  type="checkbox"
+          <HiveCard delay={0.05}>
+            <div className="space-y-5">
+              <div>
+                <h3 className="display text-2xl">When and where</h3>
+                <p className="text-sm text-ink-mute mt-1">Times are in your local time zone.</p>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <HiveInput label="Date" type="date" value={formData.date} onChange={(e) => setFormData((prev) => ({ ...prev, date: e.target.value }))} error={errors.date} />
+                <HiveInput label="Starts" type="time" value={formData.time} onChange={(e) => setFormData((prev) => ({ ...prev, time: e.target.value }))} error={errors.time} />
+                <HiveInput
+                  label="Ends"
+                  type="time"
+                  value={formData.end_time || ''}
+                  onChange={(e) => setFormData((prev) => ({ ...prev, end_time: e.target.value }))}
+                  error={errors.end_time}
+                  hint={errors.end_time ? undefined : 'Optional'}
+                />
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <HiveInput
+                  label="Location"
+                  value={formData.location || ''}
+                  onChange={(e) => setFormData((prev) => ({ ...prev, location: e.target.value }))}
+                  placeholder="e.g. Riverside Park"
+                />
+                <HiveInput
+                  label="Address"
+                  value={formData.address || ''}
+                  onChange={(e) => setFormData((prev) => ({ ...prev, address: e.target.value }))}
+                  placeholder="Street, city"
+                />
+              </div>
+            </div>
+          </HiveCard>
+
+          <HiveCard delay={0.1}>
+            <div className="space-y-5">
+              <div>
+                <h3 className="display text-2xl">Capacity and sign-ups</h3>
+                <p className="text-sm text-ink-mute mt-1">How many people can join, and how.</p>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <HiveInput
+                  label="Max attendees"
+                  type="number"
+                  min={1}
+                  value={formData.max_attendees}
+                  onChange={(e) => setFormData((prev) => ({ ...prev, max_attendees: parseInt(e.target.value) || 0 }))}
+                  error={errors.max_attendees}
+                  className="tnum"
+                />
+                <HiveInput
+                  label="Registration deadline"
+                  type="date"
+                  value={formData.registration_deadline || ''}
+                  onChange={(e) => setFormData((prev) => ({ ...prev, registration_deadline: e.target.value }))}
+                  hint="Optional"
+                />
+              </div>
+              <div className="space-y-3">
+                <Toggle
+                  label="Private event"
+                  hint="Hidden from members who are not allowed to see it."
                   checked={formData.is_private}
-                  onChange={(e) => setFormData(prev => ({ ...prev, is_private: e.target.checked }))}
-                  className="w-5 h-5 text-blue-600 rounded focus:ring-2 focus:ring-blue-500"
+                  onChange={(v) => setFormData((prev) => ({ ...prev, is_private: v }))}
+                />
+                <Toggle
+                  label="Requires approval"
+                  hint="You confirm each sign-up before it counts."
+                  checked={formData.requires_approval}
+                  onChange={(v) => setFormData((prev) => ({ ...prev, requires_approval: v }))}
                 />
               </div>
-              <div className="flex items-center justify-between p-4 bg-gray-50 rounded-xl">
-                <div>
-                  <label className="block text-sm font-semibold text-gray-700">Requires Approval</label>
-                  <p className="text-xs text-gray-500">Manually approve sign-ups</p>
-                </div>
+              <div>
+                <label htmlFor="tags" className="label-mono block mb-2">
+                  Tags
+                </label>
+                {formData.tags.length > 0 && (
+                  <div className="flex flex-wrap gap-2 mb-3">
+                    {formData.tags.map((tag) => (
+                      <span key={tag} className="inline-flex items-center gap-1 pl-3 pr-1.5 h-8 bg-paper-2 text-ink-soft rounded-full text-sm">
+                        {tag}
+                        <button type="button" onClick={() => removeTag(tag)} aria-label={`Remove ${tag}`} className="w-5 h-5 rounded-full inline-flex items-center justify-center hover:bg-paper-3 hover:text-ink">
+                          <X className="w-3 h-3" />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
+                <HiveInput
+                  id="tags"
+                  value={tagDraft}
+                  onChange={(e) => setTagDraft(e.target.value)}
+                  placeholder="Type a tag and press Enter"
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault()
+                      addTag(tagDraft)
+                    }
+                  }}
+                  onBlur={() => tagDraft.trim() && addTag(tagDraft)}
+                />
+              </div>
+            </div>
+          </HiveCard>
+        </div>
+
+        <div className="lg:col-span-4 space-y-6">
+          <HiveCard delay={0.15}>
+            <div className="space-y-4">
+              <div>
+                <h3 className="display text-2xl">Who can see it</h3>
+                <p className="text-sm text-ink-mute mt-1">Limit the event to members with certain roles, or show it to everyone.</p>
+              </div>
+
+              <label className={`flex items-center gap-3 p-3 rounded-xl border cursor-pointer transition-colors ${everyone ? 'border-ink bg-paper-2' : 'border-line hover:border-line-strong'}`}>
                 <input
                   type="checkbox"
-                  checked={formData.requires_approval}
-                  onChange={(e) => setFormData(prev => ({ ...prev, requires_approval: e.target.checked }))}
-                  className="w-5 h-5 text-blue-600 rounded focus:ring-2 focus:ring-blue-500"
+                  checked={everyone}
+                  onChange={(e) => setFormData((prev) => ({ ...prev, allowed_roles: e.target.checked ? ['everyone'] : [] }))}
+                  className="w-4 h-4 rounded accent-ink"
                 />
-              </div>
-            </div>
-
-            {/* Tags */}
-            <div>
-              <label className="block text-sm font-semibold text-gray-700 mb-2">
-                Tags
+                <span>
+                  <span className="block text-sm font-semibold">Everyone</span>
+                  <span className="block text-xs text-ink-mute">All members of {selectedOrg.name}</span>
+                </span>
               </label>
-              <div className="flex flex-wrap gap-2 mb-2">
-                {formData.tags.map((tag, index) => (
-                  <span
-                    key={index}
-                    className="inline-flex items-center gap-1 px-3 py-1 bg-blue-100 text-blue-700 rounded-full text-sm"
-                  >
-                    {tag}
-                    <button
-                      onClick={() => removeTag(tag)}
-                      className="hover:text-blue-900"
-                    >
-                      <X className="w-3 h-3" />
-                    </button>
-                  </span>
-                ))}
-              </div>
-              <HiveInput
-                placeholder="Add a tag and press Enter"
-                onKeyPress={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault()
-                    addTag(e.currentTarget.value)
-                    e.currentTarget.value = ''
-                  }
-                }}
-              />
+
+              {!everyone && (
+                <div className="space-y-2">
+                  {availableRoles.map((role) => {
+                    const on = formData.allowed_roles.includes(role.role_name)
+                    return (
+                      <label
+                        key={role.id}
+                        className={`flex items-center gap-3 p-3 rounded-xl border cursor-pointer transition-colors ${on ? 'border-ink bg-paper-2' : 'border-line hover:border-line-strong'}`}
+                      >
+                        <input type="checkbox" checked={on} onChange={(e) => toggleRole(role.role_name, e.target.checked)} className="w-4 h-4 rounded accent-ink" />
+                        <span className="text-sm font-semibold capitalize">{role.role_name}</span>
+                        {on && <Check className="w-4 h-4 ml-auto text-ink" />}
+                      </label>
+                    )
+                  })}
+                  {availableRoles.length === 0 && !rolesError && (
+                    <p className="text-sm text-ink-mute">
+                      No roles exist yet, so the event will be visible to everyone.{' '}
+                      <Link href={`/organizations/${selectedOrg.id}/settings`} className="font-semibold text-ink border-b border-ink/30 hover:border-ink">
+                        Create roles in settings
+                      </Link>
+                      .
+                    </p>
+                  )}
+                  {availableRoles.length > 0 && formData.allowed_roles.length === 0 && (
+                    <p className="text-xs text-ink-mute">Pick at least one role, or the event will be visible to everyone.</p>
+                  )}
+                </div>
+              )}
+              {rolesError && (
+                <p role="alert" className="text-xs text-red-700">
+                  {rolesError}
+                </p>
+              )}
             </div>
+          </HiveCard>
 
-            {/* Allowed Roles */}
-            <div>
-              <label className="flex items-center gap-2 text-sm font-semibold text-gray-700 mb-2">
-                <UserCircle className="w-4 h-4" />
-                Who can see this event?
-              </label>
-              <p className="text-xs text-gray-500 mb-3">
-                Select which roles are allowed to view and sign up for this event. Select &quot;everyone&quot; to show to all members.
-              </p>
-              <div className="space-y-2">
-                {/* Everyone option (default) */}
-                <label className={`flex items-center gap-3 p-3 border-2 rounded-lg cursor-pointer transition-all hover:border-blue-300 ${formData.allowed_roles.includes('everyone') ? 'border-blue-500 bg-blue-50' : 'border-gray-200'}`}>
-                  <input
-                    type="checkbox"
-                    checked={formData.allowed_roles.includes('everyone')}
-                    onChange={(e) => {
-                      if (e.target.checked) {
-                        setFormData(prev => ({ ...prev, allowed_roles: ['everyone'] }))
-                      } else {
-                        setFormData(prev => ({ ...prev, allowed_roles: [] }))
-                      }
-                    }}
-                    className="w-4 h-4 text-blue-600 rounded focus:ring-2 focus:ring-blue-500"
-                  />
-                  <div>
-                    <span className="font-semibold text-gray-900">Everyone</span>
-                    <span className="text-xs text-gray-500 ml-2">(All members can see this event)</span>
-                  </div>
-                </label>
-
-                {/* Available roles */}
-                {!formData.allowed_roles.includes('everyone') && availableRoles.map(role => (
-                  <label
-                    key={role.id}
-                    className={`flex items-center gap-3 p-3 border-2 rounded-lg cursor-pointer transition-all hover:border-purple-300 ${
-                      formData.allowed_roles.includes(role.role_name) 
-                        ? 'border-purple-500 bg-purple-50' 
-                        : 'border-gray-200'
-                    }`}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={formData.allowed_roles.includes(role.role_name)}
-                      onChange={(e) => {
-                        if (e.target.checked) {
-                          setFormData(prev => ({
-                            ...prev,
-                            allowed_roles: [...prev.allowed_roles.filter(r => r !== 'everyone'), role.role_name]
-                          }))
-                        } else {
-                          setFormData(prev => ({
-                            ...prev,
-                            allowed_roles: prev.allowed_roles.filter(r => r !== role.role_name)
-                          }))
-                        }
-                      }}
-                      className="w-4 h-4 text-purple-600 rounded focus:ring-2 focus:ring-purple-500"
-                    />
-                    <span className="font-semibold text-gray-900 capitalize">{role.role_name}</span>
-                  </label>
-                ))}
-
-                {!formData.allowed_roles.includes('everyone') && availableRoles.length === 0 && (
-                  <p className="text-sm text-gray-500 italic py-2">
-                    No roles have been created yet. Events will be visible to everyone.
-                  </p>
-                )}
-
-                {/* Show selected roles */}
-                {formData.allowed_roles.length > 0 && !formData.allowed_roles.includes('everyone') && (
-                  <div className="pt-3 border-t">
-                    <p className="text-xs text-gray-600 mb-2">Selected roles:</p>
-                    <div className="flex flex-wrap gap-2">
-                      {formData.allowed_roles.map(role => (
-                        <span
-                          key={role}
-                          className="px-3 py-1 bg-purple-100 text-purple-700 text-xs font-semibold rounded-full"
-                        >
-                          {role}
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </div>
+          <HiveCard delay={0.2}>
+            <div className="space-y-3">
+              {submitError && (
+                <p role="alert" className="text-sm rounded-xl px-4 py-3 bg-red-50 border border-red-200 text-red-800">
+                  {submitError}
+                </p>
+              )}
+              <HiveButton type="submit" className="w-full" loading={loading === 'published'} disabled={!!loading}>
+                <Send className="w-4 h-4" /> Publish event
+              </HiveButton>
+              <HiveButton type="button" variant="outline" className="w-full" onClick={() => handleSubmit('draft')} loading={loading === 'draft'} disabled={!!loading}>
+                <Save className="w-4 h-4" /> Save as draft
+              </HiveButton>
+              <p className="text-xs text-ink-mute text-center">Drafts are only visible to organizers.</p>
             </div>
-
-            {/* Action Buttons */}
-            <div className="flex gap-4 pt-4 border-t">
-              <HiveButton
-                variant="secondary"
-                onClick={() => router.back()}
-                disabled={loading}
-                className="flex-1"
-              >
-                Cancel
-              </HiveButton>
-              <HiveButton
-                variant="secondary"
-                onClick={() => handleSubmit('draft')}
-                disabled={loading}
-                className="flex-1"
-              >
-                <Save className="w-4 h-4 mr-2" />
-                Save Draft
-              </HiveButton>
-              <HiveButton
-                onClick={() => handleSubmit('published')}
-                disabled={loading}
-                className="flex-1 bg-gradient-to-r from-blue-500 to-purple-600"
-              >
-                {loading ? 'Publishing...' : 'Publish Event'}
-              </HiveButton>
-            </div>
-          </div>
-        </HiveCard>
-      </div>
+          </HiveCard>
+        </div>
+      </form>
     </div>
   )
 }

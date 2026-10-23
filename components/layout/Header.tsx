@@ -1,207 +1,96 @@
 'use client';
 
-import { motion } from 'framer-motion';
-import { Menu, X } from 'lucide-react';
-import { useState } from 'react';
+import { ReactNode } from 'react';
+import { Menu, LogOut } from 'lucide-react';
 import Link from 'next/link';
-import HiveButton from '../common/HiveButton';
+import { usePathname, useRouter } from 'next/navigation';
 import { useAuth } from '@/contexts/AuthContext';
+import { useOrganization } from '@/contexts/OrganizationContext';
 
 interface HeaderProps {
+  title?: string;
+  actions?: ReactNode;
+  onOpenMobile?: () => void;
+  /** Legacy prop kept for the settings page; the layout now handles offsets. */
   withSidebar?: boolean;
 }
 
-export default function Header({
-  withSidebar = false,
-}: HeaderProps) {
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+function titleFromPath(pathname: string | null): string {
+  if (!pathname) return '';
+  const parts = pathname.split('/').filter(Boolean);
+  const last = parts[parts.length - 1] || 'dashboard';
+  if (/^[0-9a-f-]{20,}$/i.test(last)) return parts[parts.length - 2]?.replace(/-/g, ' ') || 'Organization';
+  return last.replace(/-/g, ' ');
+}
+
+export default function Header({ title, actions, onOpenMobile }: HeaderProps) {
+  const pathname = usePathname();
+  const router = useRouter();
   const { user, signOut } = useAuth();
+  const { selectedOrg } = useOrganization();
 
   const handleLogout = async () => {
     await signOut();
+    router.push('/login');
   };
 
+  const heading = title || titleFromPath(pathname);
+  const initial = (user?.name || user?.email || '?').trim().charAt(0).toUpperCase();
+
   return (
-    <motion.header
-      className={`fixed top-0 right-0 z-30 bg-hiveWhite/90 backdrop-blur-md border-b border-hiveGray-light ${
-        withSidebar ? 'left-64' : 'left-0'
-      }`}
-      initial={{ y: -100 }}
-      animate={{ y: 0 }}
-      transition={{ duration: 0.6, ease: [0.4, 0, 0.2, 1] }}
-    >
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="flex items-center justify-between h-16">
-          <Link href="/" className="flex items-center gap-2 group">
-            <motion.div
-              whileHover={{ rotate: 360, scale: 1.1 }}
-              transition={{ duration: 0.6 }}
-            >
-              <svg 
-                className="w-8 h-8 text-hiveYellow fill-hiveYellow" 
-                viewBox="0 0 24 24" 
-                xmlns="http://www.w3.org/2000/svg"
-              >
-                <path d="M12 2L20 7L20 17L12 22L4 17L4 7L12 2Z" />
-              </svg>
-            </motion.div>
-            <span className="text-2xl font-bold text-hiveGray-dark group-hover:text-hiveYellow transition-colors">
-              HIVE
-            </span>
-          </Link>
-
-          <nav className="hidden md:flex items-center gap-8">
-            {user ? (
-              <>
-                <Link
-                  href="/dashboard"
-                  className="text-hiveGray-dark hover:text-hiveYellow transition-colors font-medium"
-                >
-                  Dashboard
-                </Link>
-                <Link
-                  href="/organizations"
-                  className="text-hiveGray-dark hover:text-hiveYellow transition-colors font-medium"
-                >
-                  Organizations
-                </Link>
-                <Link
-                  href="/calendar"
-                  className="text-hiveGray-dark hover:text-hiveYellow transition-colors font-medium"
-                >
-                  Calendar
-                </Link>
-                {user.role === 'super_admin' && (
-                  <Link
-                    href="/super-admin"
-                    className="text-hiveGray-dark hover:text-hiveYellow transition-colors font-medium"
-                  >
-                    Super Admin
-                  </Link>
-                )}
-                {user.role === 'admin' && (
-                  <Link
-                    href="/admin"
-                    className="text-hiveGray-dark hover:text-hiveYellow transition-colors font-medium"
-                  >
-                    Admin
-                  </Link>
-                )}
-                <div className="flex items-center gap-3">
-                  <span className="text-sm text-hiveGray-dark">
-                    {user.name}
-                  </span>
-                  <HiveButton variant="outline" size="sm" onClick={handleLogout}>
-                    Logout
-                  </HiveButton>
-                </div>
-              </>
-            ) : (
-              <>
-                <Link
-                  href="/login"
-                  className="text-hiveGray-dark hover:text-hiveYellow transition-colors font-medium"
-                >
-                  Login
-                </Link>
-                <Link href="/signup">
-                  <HiveButton size="sm">Sign Up</HiveButton>
-                </Link>
-              </>
-            )}
-          </nav>
-
-          <button
-            className="md:hidden text-hiveGray-dark"
-            onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-          >
-            {mobileMenuOpen ? <X size={24} /> : <Menu size={24} />}
-          </button>
-        </div>
-      </div>
-
-      {mobileMenuOpen && (
-        <motion.div
-          className="md:hidden bg-hiveWhite border-t border-hiveGray-light"
-          initial={{ height: 0, opacity: 0 }}
-          animate={{ height: 'auto', opacity: 1 }}
-          exit={{ height: 0, opacity: 0 }}
+    <header className="sticky top-0 z-30 bg-paper/85 backdrop-blur-md border-b border-line">
+      <div className="h-16 px-4 sm:px-6 lg:px-10 flex items-center gap-4">
+        <button
+          className="lg:hidden -ml-2 w-10 h-10 rounded-full inline-flex items-center justify-center text-ink hover:bg-paper-2"
+          onClick={onOpenMobile}
+          aria-label="Open navigation"
         >
-          <div className="px-4 py-4 space-y-3">
-            {user ? (
-              <>
-                <Link
-                  href="/dashboard"
-                  className="block py-2 text-hiveGray-dark hover:text-hiveYellow transition-colors font-medium"
-                  onClick={() => setMobileMenuOpen(false)}
-                >
-                  Dashboard
-                </Link>
-                <Link
-                  href="/organizations"
-                  className="block py-2 text-hiveGray-dark hover:text-hiveYellow transition-colors font-medium"
-                  onClick={() => setMobileMenuOpen(false)}
-                >
-                  Organizations
-                </Link>
-                <Link
-                  href="/calendar"
-                  className="block py-2 text-hiveGray-dark hover:text-hiveYellow transition-colors font-medium"
-                  onClick={() => setMobileMenuOpen(false)}
-                >
-                  Calendar
-                </Link>
-                {user.role === 'super_admin' && (
-                  <Link
-                    href="/super-admin"
-                    className="block py-2 text-hiveGray-dark hover:text-hiveYellow transition-colors font-medium"
-                    onClick={() => setMobileMenuOpen(false)}
-                  >
-                    Super Admin
-                  </Link>
-                )}
-                {user.role === 'admin' && (
-                  <Link
-                    href="/admin"
-                    className="block py-2 text-hiveGray-dark hover:text-hiveYellow transition-colors font-medium"
-                    onClick={() => setMobileMenuOpen(false)}
-                  >
-                    Admin
-                  </Link>
-                )}
-                <div className="pt-3 border-t border-hiveGray-light">
-                  <p className="text-sm text-hiveGray-dark mb-2">
-                    Signed in as {user.name}
-                  </p>
-                  <HiveButton
-                    variant="outline"
-                    size="sm"
-                    className="w-full"
-                    onClick={handleLogout}
-                  >
-                    Logout
-                  </HiveButton>
-                </div>
-              </>
-            ) : (
-              <>
-                <Link
-                  href="/login"
-                  className="block py-2 text-hiveGray-dark hover:text-hiveYellow transition-colors font-medium"
-                  onClick={() => setMobileMenuOpen(false)}
-                >
-                  Login
-                </Link>
-                <Link href="/signup" onClick={() => setMobileMenuOpen(false)}>
-                  <HiveButton size="sm" className="w-full">
-                    Sign Up
-                  </HiveButton>
-                </Link>
-              </>
+          <Menu className="w-5 h-5" />
+        </button>
+
+        <div className="min-w-0 flex-1">
+          <div className="flex items-baseline gap-3 min-w-0">
+            <h1 className="display text-xl sm:text-2xl text-ink capitalize truncate">{heading}</h1>
+            {selectedOrg && (
+              <Link
+                href={`/organizations/${selectedOrg.id}`}
+                className="hidden sm:inline label-mono truncate hover:text-ink transition-colors"
+              >
+                {selectedOrg.name}
+              </Link>
             )}
           </div>
-        </motion.div>
-      )}
-    </motion.header>
+        </div>
+
+        {actions && <div className="hidden sm:flex items-center gap-2">{actions}</div>}
+
+        {user && (
+          <div className="flex items-center gap-2 pl-2 sm:pl-4 sm:border-l border-line">
+            <Link
+              href="/settings"
+              className="flex items-center gap-3 rounded-full pr-1 sm:pr-3 py-1 hover:bg-paper-2 transition-colors"
+              title="Account settings"
+            >
+              <span className="w-8 h-8 rounded-full bg-ink text-paper inline-flex items-center justify-center text-sm font-semibold">
+                {initial}
+              </span>
+              <span className="hidden md:block text-left leading-tight">
+                <span className="block text-sm font-semibold text-ink truncate max-w-[10rem]">{user.name || 'Account'}</span>
+                <span className="block text-2xs text-ink-mute capitalize">{user.role?.replace('_', ' ')}</span>
+              </span>
+            </Link>
+            <button
+              onClick={handleLogout}
+              className="w-9 h-9 rounded-full inline-flex items-center justify-center text-ink-mute hover:text-ink hover:bg-paper-2 transition-colors"
+              aria-label="Sign out"
+              title="Sign out"
+            >
+              <LogOut className="w-4 h-4" />
+            </button>
+          </div>
+        )}
+      </div>
+      {actions && <div className="sm:hidden px-4 pb-3 flex items-center gap-2 overflow-x-auto no-scrollbar">{actions}</div>}
+    </header>
   );
 }
