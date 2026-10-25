@@ -70,6 +70,12 @@ const features = [
   },
 ];
 
+const team = [
+  { name: 'Darshan Rengarajan', initials: 'DR', role: 'Founder' },
+  { name: 'Trishank Methukula', initials: 'TM', role: 'Co-founder' },
+  { name: 'Aavi Singh', initials: 'AS', role: 'Co-founder' },
+];
+
 function Demo({ kind }: { kind: string }) {
   if (kind === 'checkin')
     return (
@@ -172,6 +178,7 @@ export default function Home() {
             <a href="#product" className="hover:text-ink transition-colors">Product</a>
             <a href="#how" className="hover:text-ink transition-colors">How it works</a>
             <a href="#organizations" className="hover:text-ink transition-colors">For organizations</a>
+            <a href="#team" className="hover:text-ink transition-colors">Team</a>
           </nav>
           <div className="flex items-center gap-2">
             {user ? (
@@ -391,6 +398,38 @@ export default function Home() {
           </div>
         </section>
 
+        {/* Team */}
+        <section id="team" className="py-24 lg:py-32 border-t border-line scroll-mt-20">
+          <div className="max-w-[1400px] mx-auto px-5 sm:px-8 grid lg:grid-cols-12 gap-10">
+            <Reveal className="lg:col-span-3">
+              <p className="label-mono">04 / The team</p>
+            </Reveal>
+            <div className="lg:col-span-9">
+              <Reveal>
+                <h2 className="display text-4xl sm:text-5xl lg:text-6xl text-balance">
+                  Built by volunteers who got tired of the spreadsheet.
+                </h2>
+              </Reveal>
+              <ul className="mt-12 border-t border-line">
+                {team.map((person, i) => (
+                  <Reveal key={person.name} delay={i * 0.06}>
+                    <li className="group grid grid-cols-[2.5rem_1fr_auto] sm:grid-cols-[4rem_1fr_auto] items-center gap-4 py-5 border-b border-line">
+                      <span className="label-mono">0{i + 1}</span>
+                      <span className="flex items-center gap-4 min-w-0">
+                        <span className="w-10 h-10 rounded-full bg-paper-2 group-hover:bg-honey transition-colors inline-flex items-center justify-center text-xs font-bold shrink-0">
+                          {person.initials}
+                        </span>
+                        <span className="display text-2xl sm:text-3xl truncate">{person.name}</span>
+                      </span>
+                      <span className="label-mono hidden sm:inline">{person.role}</span>
+                    </li>
+                  </Reveal>
+                ))}
+              </ul>
+            </div>
+          </div>
+        </section>
+
         {/* CTA */}
         <section className="bg-ink text-paper">
           <div className="max-w-[1400px] mx-auto px-5 sm:px-8 py-28 lg:py-40">
@@ -426,6 +465,7 @@ export default function Home() {
             <ul className="space-y-2 text-sm text-ink-soft">
               <li><a href="#product" className="hover:text-ink">Features</a></li>
               <li><a href="#how" className="hover:text-ink">How it works</a></li>
+              <li><a href="#team" className="hover:text-ink">Team</a></li>
               <li><Link href="/signup" className="hover:text-ink">Get started</Link></li>
             </ul>
           </div>
